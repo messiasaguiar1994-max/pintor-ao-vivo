@@ -56,8 +56,8 @@ const raiaZ = (l) => (l - (RAIAS - 1) / 2) * LARG_RAIA;
 const ui = document.getElementById('ui'), g = ui.getContext('2d');
 // MODO LEVE (PC sem placa de vídeo): &leve=1  -> resolução menor, materiais simples, 30 quadros/s,
 // menos enfeites. Se o jogo perceber que está travando, ele mesmo baixa a qualidade (nível 1 e 2).
-const LEVE_URL = Q.get('leve') === '1';
-let nivelLeve = LEVE_URL ? 1 : 0;
+const LEVE_URL = +Q.get('leve') >= 1;
+let nivelLeve = Math.max(0, Math.min(3, +Q.get('leve') || 0));
 const renderer = new THREE.WebGLRenderer({ antialias: !LEVE_URL, powerPreference: 'high-performance' });
 renderer.domElement.style.zIndex = 1;
 document.body.insertBefore(renderer.domElement, ui);
@@ -68,7 +68,7 @@ function ajustar() {
   ui.style.width = W * esc + 'px'; ui.style.height = H * esc + 'px';
   ui.width = Math.round(W * esc * dpr); ui.height = Math.round(H * esc * dpr);
   g.setTransform(esc * dpr, 0, 0, esc * dpr, 0, 0);
-  renderer.setPixelRatio(nivelLeve === 0 ? Math.min(1.4, esc * dpr) : nivelLeve === 1 ? Math.min(1.0, esc) : Math.min(0.75, esc)); renderer.setSize(W, H, false);
+  renderer.setPixelRatio(nivelLeve === 0 ? Math.min(1.4, esc * dpr) : nivelLeve === 1 ? Math.min(1.0, esc) : nivelLeve === 2 ? Math.min(0.75, esc) : Math.min(0.55, esc)); renderer.setSize(W, H, false);
   renderer.domElement.style.width = W * esc + 'px'; renderer.domElement.style.height = H * esc + 'px';
 }
 addEventListener('resize', ajustar); ajustar();
@@ -669,7 +669,7 @@ function atualizar(dt) {
       else {
         v = V_BASE * c.ritmo * (1 + 0.1 * Math.sin(tempo * 0.6 + c.ph)) + vento * 0.25;
         if (c.giro > 0) v *= 0.3;
-        if (c.av > 0) { const extra = Math.min(c.av, V_DISPARO * dt); c.av -= extra; v += extra / dt; if (Math.random() < 0.6) solta(c.d - 0.3, 0.3 + Math.random() * 1.2, raiaZ(c.lane) + c.zOff, -3, 0.5, 0, c.coroa ? '#ff5c8a' : '#ffffff', 0.5, false); }
+        if (c.av > 0) { const extra = Math.min(c.av, V_DISPARO * dt); c.av -= extra; v += extra / dt; if (Math.random() < (nivelLeve >= 3 ? 0.2 : 0.6)) solta(c.d - 0.3, 0.3 + Math.random() * 1.2, raiaZ(c.lane) + c.zOff, -3, 0.5, 0, c.coroa ? '#ff5c8a' : '#ffffff', 0.5, false); }
       }
       if (fase === 'podio') v = Math.min(v, 2);
     }
@@ -868,7 +868,7 @@ function desenhar3D(dt) {
     else b.toca('corre', clamp(1.1 + c.v * 0.32, 1.6, 4.5));
     // animação: quem está longe da câmera atualiza menos vezes (mais leve)
     const longe = cam.position.distanceTo(b.root.position) > 45;
-    const passo = nivelLeve ? (longe ? 4 : 2) : (longe ? 3 : 1);
+    const passo = nivelLeve >= 3 ? (longe ? 6 : 3) : nivelLeve ? (longe ? 4 : 2) : (longe ? 3 : 1);
     if (quadro % passo === (c.ph * 10 | 0) % passo) b.mixer.update(dt * passo);
     c._sx = x; c._sy = y; c._sz = z;
   }
@@ -898,7 +898,7 @@ function desenharRotulos() {
       topo = hy - r - 3 * k;
     } else topo = p.y - 2;
     if (c.coroa) { const s = k * c.coroa; g.save(); g.translate(p.x, topo); g.scale(s, s); g.fillStyle = '#ffd60a'; g.strokeStyle = '#b8860b'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-12, 0); g.lineTo(-12, -11); g.lineTo(-6, -5); g.lineTo(0, -14); g.lineTo(6, -5); g.lineTo(12, -11); g.lineTo(12, 0); g.closePath(); g.fill(); g.stroke(); g.restore(); topo -= 15 * k; }
-    const mostraNome = k > 0.85 || top5.has(c) || c.fala || c.podio;
+    const mostraNome = (nivelLeve >= 3 ? k > 1.1 : k > 0.85) || top5.has(c) || c.fala || c.podio;
     if (mostraNome) {
       const med = c.podio ? ['🥇 ', '🥈 ', '🥉 '][c.podio - 1] : '';
       const nome = med + c.p.nome + (vitorias.get(c.p.id) ? ' ★' + vitorias.get(c.p.id) : '');
@@ -1033,11 +1033,11 @@ function desenharUI() {
 let ant = performance.now(), mediaQ = 1 / 60, checaT = 0;
 function loop(t) {
   requestAnimationFrame(loop);
-  if (nivelLeve && t - ant < 31) return; // modo leve: no máximo ~30 quadros por segundo
+  if (nivelLeve && t - ant < (nivelLeve >= 3 ? 40 : 31)) return; // modo leve: no máximo ~30 (ou 25) quadros por segundo
   const dtReal = (t - ant) / 1000, dt = Math.min(0.05, dtReal); ant = t;
   // se estiver travando (menos de ~20 quadros/s por alguns segundos), baixa a qualidade sozinho
   if (pronto3D) { mediaQ += (dtReal - mediaQ) * 0.05; checaT += dtReal;
-    if (checaT > 5 && mediaQ > 1 / 20 && nivelLeve < 2) { nivelLeve++; checaT = 0; ajustar(); status('Modo leve ' + nivelLeve + ' ativado para não travar'); } }
+    if (checaT > 5 && mediaQ > 1 / 20 && nivelLeve < 3) { nivelLeve++; checaT = 0; ajustar(); status('Modo leve ' + nivelLeve + ' ativado para não travar'); } }
   if (pronto3D) { const dts = dt * (emCameraLenta() ? 0.3 : 1); atualizar(dts); atualizarCamera(dt); atualizarRaio(dt); atualizarSom(dt); desenhar3D(dts); } else tempo += dt;
   desenharUI();
 }
