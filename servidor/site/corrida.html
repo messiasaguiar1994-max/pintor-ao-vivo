@@ -100,27 +100,140 @@ function carregarFoto(fotos, cb) {
 }
 const imgRosa = new Image(); imgRosa.src = './c3d/rosa.png';
 
-// ---------------- sons ----------------
-let AC = null;
-function ac() { if (!SOM) return null; try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (_) { return null; } return AC; }
-function bip(f0, f1, d, tipo, v, atraso) {
-  const a = ac(); if (!a) return; const t = a.currentTime + (atraso || 0);
-  const o = a.createOscillator(), gg = a.createGain(); o.type = tipo || 'sine';
-  o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + d);
-  gg.gain.setValueAtTime(0.0001, t); gg.gain.exponentialRampToValueAtTime(v || 0.12, t + 0.02); gg.gain.exponentialRampToValueAtTime(0.0001, t + d);
-  o.connect(gg); gg.connect(a.destination); o.start(t); o.stop(t + d + 0.05);
+// ---------------- SONS (todos gerados no próprio jogo, sem arquivos e sem direitos autorais) ----------------
+// mixagem: tudo passa por um compressor; efeitos com eco (reverb); torcida e passos num canal "ambiente"
+// que fica abafado na câmera lenta. Volume geral abaixo da música e do narrador.
+let ganho = 1, gravando = false, AC = null, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG;
+function ac() {
+  if (!SOM) return null;
+  if (gravando) return AC;
+  try { if (!AC) { AC = new (window.AudioContext || window.webkitAudioContext)(); montarAudio(); } if (AC.state === 'suspended') AC.resume(); } catch (_) { return null; }
+  return AC;
 }
+function montarAudio() {
+  const a = AC, comp = a.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 4; comp.attack.value = 0.005; comp.release.value = 0.2;
+  mestre = a.createGain(); mestre.gain.value = 0.9; mestre.connect(comp); comp.connect(a.destination);
+  eco = a.createConvolver(); eco.buffer = impulso(2.4, 2.8); const ecoG = a.createGain(); ecoG.gain.value = 0.35; eco.connect(ecoG); ecoG.connect(mestre);
+  sfxBus = a.createGain(); sfxBus.connect(mestre);
+  ambFiltro = a.createBiquadFilter(); ambFiltro.type = 'lowpass'; ambFiltro.frequency.value = 9000;
+  ambBus = a.createGain(); ambBus.connect(ambFiltro); ambFiltro.connect(mestre);
+  ruidoBuf = ruido(3);
+  iniciarTorcida();
+}
+function impulso(seg, dec) { const a = AC, n = (a.sampleRate * seg) | 0, b = a.createBuffer(2, n, a.sampleRate); for (let c = 0; c < 2; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, dec); } return b; }
+function ruido(seg) { const a = AC, n = (a.sampleRate * seg) | 0, b = a.createBuffer(1, n, a.sampleRate), d = b.getChannelData(0); let ult = 0; for (let i = 0; i < n; i++) { const w = Math.random() * 2 - 1; ult = 0.97 * ult + 0.03 * w; d[i] = w * 0.7 + ult * 2; } return b; }
+function saida(vol, pan, ecoQ, bus) {
+  const a = AC, g = a.createGain(); g.gain.value = vol * ganho; let n = g;
+  if (pan && a.createStereoPanner) { const p = a.createStereoPanner(); p.pan.value = clamp(pan, -1, 1); g.connect(p); n = p; }
+  n.connect(bus || sfxBus); if (ecoQ) { const e = a.createGain(); e.gain.value = ecoQ; n.connect(e); e.connect(eco); }
+  return g;
+}
+function env(g, t, at, dur) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + at); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); }
+function rajada(t, dur, tipo, f0, f1, q, vol, pan, ecoQ, bus, at) {
+  const a = AC, s = a.createBufferSource(); s.buffer = ruidoBuf; s.loop = true;
+  const f = a.createBiquadFilter(); f.type = tipo; f.Q.value = q || 1; f.frequency.setValueAtTime(f0, t); if (f1) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = a.createGain(); env(g, t, at || Math.min(0.015, dur / 4), dur);
+  s.connect(f); f.connect(g); g.connect(saida(vol, pan, ecoQ, bus)); s.start(t, Math.random() * 2); s.stop(t + dur + 0.05);
+}
+function tom(t, freq, dur, tipo, vol, pan, ecoQ, at, f1, bus) {
+  const a = AC, o = a.createOscillator(); o.type = tipo || 'sine'; o.frequency.setValueAtTime(freq, t); if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  const g = a.createGain(); env(g, t, at || 0.005, dur); o.connect(g); g.connect(saida(vol, pan, ecoQ, bus)); o.start(t); o.stop(t + dur + 0.05); return o;
+}
+function sino(t, freq, dur, vol, pan, ecoQ) { // sino suave (FM)
+  const a = AC, car = a.createOscillator(), mod = a.createOscillator(), mg = a.createGain();
+  car.frequency.value = freq; mod.frequency.value = freq * 3.5; mg.gain.setValueAtTime(freq * 1.6, t); mg.gain.exponentialRampToValueAtTime(1, t + dur * 0.8);
+  mod.connect(mg); mg.connect(car.frequency);
+  const g = a.createGain(); env(g, t, 0.004, dur); car.connect(g); g.connect(saida(vol, pan, ecoQ));
+  car.start(t); mod.start(t); car.stop(t + dur + 0.05); mod.stop(t + dur + 0.05);
+}
+const VOGAIS = { a: [800, 1150, 2900], o: [450, 800, 2830], u: [325, 700, 2700], e: [400, 1700, 2600], é: [600, 1800, 2600] };
+function voz(t, f0, f1, dur, vogal, vol, pan, ecoQ, vib, bus) { // voz sintetizada por formantes (galera, coral, zumbi)
+  const a = AC, o = a.createOscillator(); o.type = 'sawtooth'; o.frequency.setValueAtTime(f0, t); o.frequency.linearRampToValueAtTime(f1, t + dur);
+  const lfo = a.createOscillator(), lg = a.createGain(); lfo.frequency.value = vib || 5; lg.gain.value = f0 * 0.03; lfo.connect(lg); lg.connect(o.frequency);
+  const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + Math.min(0.15, dur / 3)); g.gain.setValueAtTime(1, t + dur * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  (VOGAIS[vogal] || VOGAIS.a).forEach((fr, i) => { const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = fr; f.Q.value = 7 + i * 3; const fg = a.createGain(); fg.gain.value = [1, 0.55, 0.22][i]; o.connect(f); f.connect(fg); fg.connect(g); });
+  g.connect(saida(vol, pan, ecoQ, bus)); o.start(t); lfo.start(t); o.stop(t + dur + 0.05); lfo.stop(t + dur + 0.05);
+}
+function metal(t, f, dur, vol, ecoQ) { // naipe de metais (trompete) para a fanfarra
+  const a = AC, out = saida(vol, 0, ecoQ), fl = a.createBiquadFilter(); fl.type = 'lowpass'; fl.Q.value = 2;
+  fl.frequency.setValueAtTime(500, t); fl.frequency.linearRampToValueAtTime(3200, t + 0.06); fl.frequency.exponentialRampToValueAtTime(1300, t + dur);
+  const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.04); g.gain.setValueAtTime(0.8, t + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  fl.connect(g); g.connect(out);
+  [-6, 0, 7].forEach(dt => { const o = a.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = dt; const v = a.createOscillator(), vg = a.createGain(); v.frequency.value = 5.5; vg.gain.value = f * 0.006; v.connect(vg); vg.connect(o.frequency); o.connect(fl); o.start(t); v.start(t); o.stop(t + dur + 0.05); v.stop(t + dur + 0.05); });
+}
+// torcida de fundo: murmúrio contínuo que sobe e desce sozinho
+function iniciarTorcida() {
+  const a = AC; torcidaG = a.createGain(); torcidaG.gain.value = 0; torcidaG.connect(ambBus);
+  [[420, 0.9], [950, 0.7], [1900, 0.4], [3200, 0.15]].forEach(([fr, v], i) => {
+    const s = a.createBufferSource(); s.buffer = ruidoBuf; s.loop = true;
+    const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = fr; f.Q.value = 1.1;
+    const g = a.createGain(); g.gain.value = v * 0.45;
+    const lfo = a.createOscillator(), lg = a.createGain(); lfo.frequency.value = 0.11 + i * 0.07; lg.gain.value = v * 0.22; lfo.connect(lg); lg.connect(g.gain); lfo.start();
+    s.connect(f); f.connect(g); g.connect(torcidaG); s.start(0, i * 0.7);
+  });
+}
+function grito(forca, bus) { // galera gritando "êêê / uhuuu"
+  const a = ac(); if (!a) return; const t = a.currentTime, n = 5 + Math.round(forca * 7);
+  for (let i = 0; i < n; i++) { const st = t + Math.random() * 0.3, f = 170 + Math.random() * 280, d = 0.8 + Math.random() * forca;
+    voz(st, f, f * (1.12 + Math.random() * 0.3), d, ['é', 'o', 'u', 'a', 'e'][i % 5], 0.028 * forca, (Math.random() - 0.5) * 1.7, 0.35, 4 + Math.random() * 3, bus || ambBus); }
+  rajada(t, 0.8 + forca * 0.9, 'bandpass', 800, 1500, 0.6, 0.22 * forca, 0, 0.35, bus || ambBus, 0.08);
+}
+let ultEntraSom = -1, ultCoracao = -1, ultPulo = -1;
 const sfx = {
-  entra: () => { bip(500, 900, 0.12, 'triangle', 0.1); bip(900, 1300, 0.12, 'triangle', 0.08, 0.1); },
-  sprint: () => bip(300, 900, 0.2, 'sawtooth', 0.04),
-  rosa: () => { bip(260, 1400, 0.45, 'sawtooth', 0.06); bip(700, 1600, 0.3, 'triangle', 0.06, 0.1); },
-  pulo: () => bip(400, 700, 0.15, 'square', 0.03),
-  escorrega: () => bip(800, 150, 0.4, 'triangle', 0.07),
-  conta: (f) => bip(f, f, 0.18, 'square', 0.06),
-  vitoria: () => [523, 659, 784, 1047].forEach((f, i) => bip(f, f, 0.3, 'triangle', 0.12, i * 0.13)),
-  fogos: () => bip(1200, 200, 0.5, 'sine', 0.05),
+  entra(pan) { const a = ac(); if (!a || a.currentTime - ultEntraSom < 0.25) return; ultEntraSom = a.currentTime; const t = a.currentTime;
+    tom(t, 380, 0.09, 'sine', 0.13, pan, 0, 0.002, 950); sino(t + 0.05, 1319, 0.55, 0.045, pan, 0.35); sino(t + 0.13, 1976, 0.7, 0.035, pan, 0.4); },
+  sprint(pan) { const a = ac(); if (!a) return; const t = a.currentTime;
+    rajada(t, 0.42, 'bandpass', 450, 3800, 1.4, 0.32, pan, 0.15, null, 0.06); tom(t, 160, 0.35, 'triangle', 0.035, pan, 0, 0.02, 420); },
+  rosa(pan) { const a = ac(); if (!a) return; const t = a.currentTime;
+    rajada(t, 0.7, 'bandpass', 300, 5000, 1.2, 0.35, pan, 0.25, null, 0.1);
+    [784, 988, 1175, 1568, 1976, 2349].forEach((f, i) => sino(t + 0.05 + i * 0.075, f, 1.3, 0.05, (i % 2 ? 0.3 : -0.3), 0.6));
+    rajada(t + 0.1, 1.8, 'highpass', 6000, 9000, 0.7, 0.05, 0, 0.6, null, 0.3);
+    [262, 330, 392, 523].forEach((f, i) => voz(t + 0.1, f, f, 2.4, 'a', 0.022, (i - 1.5) * 0.4, 0.8, 4.5));
+    grito(0.7); },
+  pulo(pan) { const a = ac(); if (!a || a.currentTime - ultPulo < 0.18) return; ultPulo = a.currentTime; const t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(560, t + 0.11); o.frequency.exponentialRampToValueAtTime(260, t + 0.38);
+    const v = a.createOscillator(), vg = a.createGain(); v.frequency.value = 18; vg.gain.value = 25; v.connect(vg); vg.connect(o.frequency);
+    env(g, t, 0.005, 0.4); o.connect(g); g.connect(saida(0.09, pan, 0.1)); o.start(t); v.start(t); o.stop(t + 0.45); v.stop(t + 0.45); },
+  escorrega(pan) { const a = ac(); if (!a) return; const t = a.currentTime;
+    tom(t, 1500, 0.5, 'sine', 0.06, pan, 0.15, 0.02, 330); tom(t + 0.48, 95, 0.18, 'sine', 0.18, pan, 0.1, 0.002, 55); rajada(t + 0.48, 0.12, 'lowpass', 900, 200, 0.7, 0.12, pan); },
+  conta() { const a = ac(); if (!a) return; const t = a.currentTime; // bloco de madeira / marimba
+    tom(t, 784, 0.35, 'triangle', 0.12, 0, 0.25, 0.002); tom(t, 1568, 0.12, 'sine', 0.05, 0, 0, 0.002); rajada(t, 0.03, 'bandpass', 2500, 0, 3, 0.1); },
+  largada() { const a = ac(); if (!a) return; const t = a.currentTime; // tiro de largada + galera
+    rajada(t, 0.35, 'lowpass', 7000, 250, 0.6, 0.7, 0, 0.9, null, 0.001); tom(t, 140, 0.14, 'sine', 0.35, 0, 0, 0.001, 45); setTimeout(() => grito(1.3), 120); },
+  vitoria() { grito(1.8); sfx.fanfarra(0.6); },
+  fanfarra(vol) { const a = ac(); if (!a) return; const t = a.currentTime + 0.05, v = vol || 1;
+    [[0, 392, 0.16], [0.18, 523, 0.16], [0.36, 659, 0.16], [0.54, 784, 0.9]].forEach(([d, f, dur]) => { metal(t + d, f, dur, 0.06 * v, 0.5); metal(t + d, f * 0.75, dur, 0.035 * v, 0.5); });
+    [523, 659, 784].forEach(f => metal(t + 1.55, f, 1.4, 0.04 * v, 0.6)); },
+  fogos(pan) { const a = ac(); if (!a) return; const t = a.currentTime;
+    tom(t, 500, 0.55, 'sine', 0.025, pan, 0.2, 0.05, 2000); rajada(t + 0.55, 0.9, 'lowpass', 3500, 150, 0.7, 0.4, pan, 0.6, null, 0.002);
+    for (let i = 0; i < 14; i++) rajada(t + 0.65 + Math.random() * 0.8, 0.03, 'highpass', 3000, 0, 1, 0.07, (Math.random() - 0.5) * 1.6, 0.3); },
+  coracao() { const a = ac(); if (!a || a.currentTime - ultCoracao < 0.35) return; ultCoracao = a.currentTime; sino(a.currentTime, 1800 + Math.random() * 900, 0.18, 0.014, 0.6, 0.3); },
+  gemido() { const a = ac(); if (!a) return; const t = a.currentTime, f = 95 + Math.random() * 40, pan = (Math.random() - 0.5) * 1.4, d = 1.1 + Math.random() * 0.8;
+    voz(t, f, f * 0.72, d, Math.random() < 0.5 ? 'u' : 'o', 0.07, pan, 0.4, 6 + Math.random() * 3);
+    voz(t + 0.05, f * 1.5, f * 1.1, d * 0.9, 'a', 0.025, pan, 0.3, 9); rajada(t, d, 'lowpass', 500, 250, 0.8, 0.05, pan, 0.2, null, 0.2); },
+  passo(pan, forca) { const a = ac(); if (!a) return; const t = a.currentTime + Math.random() * 0.02;
+    tom(t, 75 + Math.random() * 35, 0.09, 'sine', 0.07 * forca, pan, 0, 0.002, 45, ambBus); rajada(t, 0.05, 'lowpass', 1400, 300, 0.8, 0.05 * forca, pan, 0, ambBus); },
 };
+// equilíbrio de volume de cada efeito (medido)
+const GANHO = { entra: 5, sprint: 6, rosa: 1.6, pulo: 4, escorrega: 1.8, conta: 4, largada: 1, vitoria: 1, fanfarra: 2.2, fogos: 0.8, coracao: 15, gemido: 7, passo: 4 };
+for (const k of Object.keys(sfx)) { const f = sfx[k]; sfx[k] = (...a) => { ganho = GANHO[k] || 1; try { f(...a); } finally { ganho = 1; } }; }
 addEventListener('pointerdown', () => ac());
+// ambiente: volume da torcida por fase, passos dos zumbis, gemidos de vez em quando, abafado na câmera lenta
+let passoT = 0, gemidoT = 6;
+function atualizarSom(dt) {
+  if (gravando) return;
+  if (!AC || !torcidaG) { if (pronto3D) ac(); return; }
+  const t = AC.currentTime, lento = emCameraLenta();
+  const nivel = fase === 'podio' ? 0.32 : fase === 'contagem' ? 0.13 : 0.15 + Math.min(0.12, vento * 0.06);
+  torcidaG.gain.setTargetAtTime(nivel, t, 0.4);
+  ambFiltro.frequency.setTargetAtTime(lento ? 500 : 9000, t, 0.15);
+  if (fase === 'corrida') {
+    const n = corredores.length; passoT -= dt * Math.min(9, 3 + n * 0.25);
+    if (passoT <= 0) { passoT = 1; sfx.passo((Math.random() - 0.5) * 1.5, Math.min(1, 0.4 + n / 40)); }
+    gemidoT -= dt; if (gemidoT <= 0) { gemidoT = 7 + Math.random() * 8; sfx.gemido(); }
+  }
+}
+const panDe = (c) => { try { return clamp((projeta(c.d, 1, raiaZ(c.lane)).x / W - 0.5) * 1.6, -1, 1); } catch (_) { return 0; } };
 
 // ---------------- narrador (voz brasileira grátis do servidor; senão a do aparelho) ----------------
 let vozPt = null, falaFila = [], falando = false, servidorFalaOk = location.protocol.startsWith('http');
@@ -427,7 +540,7 @@ function entrar(p, ativo) {
     if (pode) {
       if (fi >= 0) fila.splice(fi, 1);
       c = novoCorredor(p, pontoEntrada()); if (p.pend) { c.av = p.pend; p.pend = 0; }
-      corredores.push(c); sfx.entra(); if (corredores.length < 30 || Math.random() < 0.3) fala(nomeFala(p.nome) + ' entrou na corrida!');
+      corredores.push(c); sfx.entra(panDe(c)); if (corredores.length < 30 || Math.random() < 0.3) fala(nomeFala(p.nome) + ' entrou na corrida!');
       if (!p.npc) pedirDestaque(c, 'entrada');
       const n = corredores.filter(c => c.npc); if (n.length && corredores.length > 6) tirar(n[0]);
       return c;
@@ -444,8 +557,8 @@ function comentario(id, nome, fotos, texto) {
 }
 function avancar(c, metros, rosa) {
   c.av += metros;
-  if (rosa) { sfx.rosa(); for (let i = 0; i < 30; i++) solta(c.d, 0.4 + Math.random() * 1.4, raiaZ(c.lane), -2 - Math.random() * 4, Math.random() * 2, (Math.random() - 0.5) * 2, ['#ff2e63', '#ff8fab', '#ffffff', '#ffd60a'][i % 4], 0.9, false); }
-  else { sfx.sprint(); for (let i = 0; i < 14; i++) solta(c.d, 0.2 + Math.random() * 0.8, raiaZ(c.lane), -1 - Math.random() * 3, Math.random() * 1.5, (Math.random() - 0.5) * 1.5, ['#ffffff', '#ffd166'][i % 2], 0.6, false); }
+  if (rosa) { sfx.rosa(panDe(c)); for (let i = 0; i < 30; i++) solta(c.d, 0.4 + Math.random() * 1.4, raiaZ(c.lane), -2 - Math.random() * 4, Math.random() * 2, (Math.random() - 0.5) * 2, ['#ff2e63', '#ff8fab', '#ffffff', '#ffd60a'][i % 4], 0.9, false); }
+  else { sfx.sprint(panDe(c)); for (let i = 0; i < 14; i++) solta(c.d, 0.2 + Math.random() * 0.8, raiaZ(c.lane), -1 - Math.random() * 3, Math.random() * 1.5, (Math.random() - 0.5) * 1.5, ['#ffffff', '#ffd166'][i % 2], 0.6, false); }
 }
 function curtidasDe(id, nome, fotos, n) {
   coracoes(n);
@@ -465,6 +578,7 @@ function presente(id, nome, fotos, qtd, diamantes) {
   if (momentos.length < 6 && !momentos.some(m => m.p === p)) momentos.push({ p, t: 0 });
 }
 function coracoes(n) {
+  sfx.coracao();
   vento = Math.min(2, vento + 0.1 * Math.min(n, 15));
   const k = Math.min(10, 2 + n);
   for (let i = 0; i < k; i++) parts.push({ tp: 'coracao', x: 470 + Math.random() * 50, y: 930, vx: -20 - Math.random() * 40, vy: -120 - Math.random() * 120, vida: 2.2, max: 2.2, cor: ['#ff4d6d', '#ff8fab', '#ffd166', '#ff5ec4'][i % 4], s: 10 + Math.random() * 8 });
@@ -511,7 +625,7 @@ if (TESTE) addEventListener('keydown', (e) => {
   if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
   if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
 });
-window.__corrida = { pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+window.__corrida = { async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
 
 // limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
 setInterval(() => {
@@ -537,8 +651,8 @@ function atualizar(dt) {
   if (fase === 'contagem') {
     const a = Math.ceil(3 - (faseT - dt)), b = Math.ceil(3 - faseT);
     if (faseT - dt <= 0.01) fala('Preparar... ' + tema().nome + '!', true);
-    if (a !== b && b >= 1 && b <= 3) sfx.conta(440);
-    if (faseT >= 3.6) { fase = 'corrida'; faseT = 0; camCiclo = 0; sfx.conta(880); }
+    if (a !== b && b >= 1 && b <= 3) sfx.conta();
+    if (faseT >= 3.6) { fase = 'corrida'; faseT = 0; camCiclo = 0; sfx.largada(); }
   }
   const correndo = fase === 'corrida';
   for (const c of corredores) {
@@ -568,8 +682,8 @@ function atualizar(dt) {
     for (const o of obst) {
       if (o.feito.has(c) || (o.lane >= 0 && o.lane !== c.lane)) continue;
       if (c.d >= o.d) { o.feito.add(c);
-        if (o.tp === 'barreira') { c.pulo = 1; }
-        else if (o.tp === 'banana') { if (c.av > 0.5) c.pulo = 1; else { c.giro = 1; if (Math.random() < 0.3) sfx.escorrega(); } }
+        if (o.tp === 'barreira') { c.pulo = 1; if (Math.random() < 0.25) sfx.pulo(panDe(c)); }
+        else if (o.tp === 'banana') { if (c.av > 0.5) c.pulo = 1; else { c.giro = 1; if (Math.random() < 0.35) sfx.escorrega(panDe(c)); } }
         else if (o.tp === 'turbo') avancar(c, AV_TEP / 2, false); }
     }
   }
@@ -597,6 +711,7 @@ function atualizar(dt) {
     if (primeiroFim && (fins >= Math.min(3, corredores.length) || tempo - primeiroFim > 12)) {
       fase = 'podio'; faseT = 0;
       podio = corredores.slice().sort((a, b) => (a.fin || 99) - (b.fin || 99) || b.d - a.d).slice(0, 3);
+      sfx.fanfarra(1); setTimeout(() => grito(1.4), 300);
       podio.forEach((c, i) => { c.podio = i + 1; c.danca = i === 0 ? DANCAS[(Math.random() * DANCAS.length) | 0] : (i === 1 ? 'clap' : 'celebrate'); });
     }
   } else if (fase === 'podio' && faseT > 11) {
@@ -604,7 +719,7 @@ function atualizar(dt) {
     rodada++; temaIdx++; aplicarTema(); fase = 'contagem'; faseT = 0; montarLargada(); camAlvoX = -2;
   }
   // momentos (agradecimento)
-  if (momentos.length) { const m = momentos[0]; if (m.t === 0) { fala('Valeu, ' + nomeFala(m.p.nome) + '!', true); sfx.fogos(); } m.t += dt; if (Math.random() < dt * 4) fogos(80 + Math.random() * 380, 90 + Math.random() * 220); if (m.t > 3.5) momentos.shift(); }
+  if (momentos.length) { const m = momentos[0]; if (m.t === 0) { fala('Valeu, ' + nomeFala(m.p.nome) + '!', true); sfx.fogos((Math.random() - 0.5) * 0.8); } m.t += dt; if (Math.random() < dt * 4) { const fx = 80 + Math.random() * 380; fogos(fx, 90 + Math.random() * 220); if (Math.random() < 0.4) sfx.fogos((fx / W - 0.5) * 1.4); } if (m.t > 3.5) momentos.shift(); }
   for (const p of parts) { p.vida -= dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.tp === 'faisca') p.vy += 380 * dt; if (p.tp === 'coracao') p.vx += Math.sin(p.vida * 5) * 8; }
   parts = parts.filter(p => p.vida > 0); if (parts.length > 400) parts.splice(0, parts.length - 400);
   atualizaParticulas(dt);
@@ -912,7 +1027,7 @@ function desenharUI() {
 let ant = performance.now();
 function loop(t) {
   const dt = Math.min(0.05, (t - ant) / 1000); ant = t;
-  if (pronto3D) { const dts = dt * (emCameraLenta() ? 0.3 : 1); atualizar(dts); atualizarCamera(dt); atualizarRaio(dt); desenhar3D(dts); } else tempo += dt;
+  if (pronto3D) { const dts = dt * (emCameraLenta() ? 0.3 : 1); atualizar(dts); atualizarCamera(dt); atualizarRaio(dt); atualizarSom(dt); desenhar3D(dts); } else tempo += dt;
   desenharUI();
   requestAnimationFrame(loop);
 }
