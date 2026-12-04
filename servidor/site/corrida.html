@@ -42,7 +42,7 @@ const W = 540, H = 960;
 const L = 260;                 // tamanho da corrida (metros)
 const V_BASE = 3.3;            // velocidade normal (m/s) -> ~80 s de corrida
 const AV_ROSA = L / 20;        // 1 rosa = 1/20 da corrida
-const AV_TEP = AV_ROSA / 2;    // 50 tep tep = metade da rosa
+const AV_TEP = L / 100;        // 50 tep tep = vantagem bem pequena (2,6 m)
 const V_DISPARO = 22;          // velocidade enquanto avança
 const CURTIDAS_SPRINT = 50;
 const RAIAS = 10, LARG_RAIA = 1.05, MAXP = 50;
@@ -300,7 +300,31 @@ function clipsFor(k) {
     }
     out[c.name] = new THREE.AnimationClip(c.name, c.duration, tracks);
   }
+  if (out.walk) out.corre = corridaDe(out.walk);
   return (T3.cache[k] = out);
+}
+// Corrida feita a partir da caminhada: pernas e braços com movimento bem maior,
+// joelhos e cotovelos mais dobrados e o corpo quicando mais (o pacote não tem animação de correr)
+const AMPL = { UpLeg: 2.0, Leg: 2.3, Foot: 1.6, Arm: 2.1, ForeArm: 2.4, Spine: 1.5, Spine1: 1.3, Shoulder: 1.4 };
+function ampliaTrack(t, k) {
+  const v = t.values, n = v.length / 4, m = new THREE.Quaternion(0, 0, 0, 0), q = new THREE.Quaternion(), ref = new THREE.Quaternion().fromArray(v, 0);
+  for (let i = 0; i < n; i++) { q.fromArray(v, i * 4); if (q.dot(ref) < 0) { q.x *= -1; q.y *= -1; q.z *= -1; q.w *= -1; } m.x += q.x; m.y += q.y; m.z += q.z; m.w += q.w; }
+  m.normalize(); const mi = m.clone().invert(), d = new THREE.Quaternion(), ax = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    q.fromArray(v, i * 4); d.copy(mi).multiply(q); if (d.w < 0) { d.x *= -1; d.y *= -1; d.z *= -1; d.w *= -1; }
+    const ang = 2 * Math.acos(clamp(d.w, -1, 1)); const sn = Math.sqrt(Math.max(1e-9, 1 - d.w * d.w));
+    if (ang > 1e-4) { ax.set(d.x / sn, d.y / sn, d.z / sn); d.setFromAxisAngle(ax, Math.min(Math.PI * 0.95, ang * k)); }
+    q.copy(m).multiply(d); q.toArray(v, i * 4);
+  }
+}
+function corridaDe(walk) {
+  const tracks = walk.tracks.map(t => {
+    const c = t.clone(), bone = c.name.split('.')[0], lado = bone.replace(/^(Left|Right)/, '');
+    if (c.name.endsWith('.quaternion') && AMPL[lado]) ampliaTrack(c, AMPL[lado]);
+    if (c.name === 'Hips.position') { const v = c.values, n = v.length / 3; const med = [0, 0, 0]; for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) med[j] += v[i * 3 + j] / n; for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) v[i * 3 + j] = med[j] + (v[i * 3 + j] - med[j]) * 2.4; }
+    return c;
+  });
+  return new THREE.AnimationClip('corre', walk.duration, tracks);
 }
 const pool = {};
 const sombraGeo = new THREE.CircleGeometry(0.38, 16), sombraMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });
@@ -404,6 +428,7 @@ function entrar(p, ativo) {
       if (fi >= 0) fila.splice(fi, 1);
       c = novoCorredor(p, pontoEntrada()); if (p.pend) { c.av = p.pend; p.pend = 0; }
       corredores.push(c); sfx.entra(); if (corredores.length < 30 || Math.random() < 0.3) fala(nomeFala(p.nome) + ' entrou na corrida!');
+      if (!p.npc) pedirDestaque(c, 'entrada');
       const n = corredores.filter(c => c.npc); if (n.length && corredores.length > 6) tirar(n[0]);
       return c;
     }
@@ -436,7 +461,7 @@ function presente(id, nome, fotos, qtd, diamantes) {
   const p = pessoa(id, nome, fotos);
   const rosas = Math.max(1, (qtd || 1) * Math.max(1, diamantes || 1));
   const c = entrar(p, true);
-  if (c) { c.coroa = c.coroa || 0.01; avancar(c, AV_ROSA * rosas, true); if (fase === 'corrida' && tempo - ultDestaque > 25) { destaque = { c, t: 0 }; ultDestaque = tempo; } } else p.pend = (p.pend || 0) + AV_ROSA * rosas;
+  if (c) { c.coroa = c.coroa || 0.01; avancar(c, AV_ROSA * rosas, true); pedirDestaque(c, 'presente'); } else p.pend = (p.pend || 0) + AV_ROSA * rosas;
   if (momentos.length < 6 && !momentos.some(m => m.p === p)) momentos.push({ p, t: 0 });
 }
 function coracoes(n) {
@@ -473,19 +498,20 @@ const demoChega = () => { const id = fakeId(); chegou(id, fakeNome(id), null); }
 const demoComenta = () => { const id = fakeId(); comentario(id, fakeNome(id), null, FRASES[(Math.random() * FRASES.length) | 0]); };
 const demoCurte = (n) => { const id = fakeId(); curtidasDe(id, fakeNome(id), null, n); };
 const demoRosa = (q) => { const id = fakeId(); presente(id, fakeNome(id), null, q || 1, 1); };
+const demoTimers = [];
 if (DEMO) {
   status(window.Capacitor ? 'DEMONSTRAÇÃO' : 'DEMONSTRAÇÃO — abra com ?u=SEU_USUARIO para ligar na live', true);
-  setInterval(() => { if (Math.random() < 0.8) demoChega(); }, 900);
-  setInterval(() => { if (Math.random() < 0.7) demoComenta(); }, 1600);
-  setInterval(() => demoCurte(5 + (Math.random() * 25 | 0)), 500);
-  setInterval(() => demoRosa(Math.random() < 0.25 ? 3 : 1), 9000);
+  demoTimers.push(setInterval(() => { if (Math.random() < 0.8) demoChega(); }, 900));
+  demoTimers.push(setInterval(() => { if (Math.random() < 0.7) demoComenta(); }, 1600));
+  demoTimers.push(setInterval(() => demoCurte(5 + (Math.random() * 25 | 0)), 500));
+  demoTimers.push(setInterval(() => demoRosa(Math.random() < 0.25 ? 3 : 1), 9000));
 }
 if (TESTE) addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
   if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
 });
-window.__corrida = { fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+window.__corrida = { pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
 
 // limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
 setInterval(() => {
@@ -583,7 +609,6 @@ function atualizar(dt) {
   parts = parts.filter(p => p.vida > 0); if (parts.length > 400) parts.splice(0, parts.length - 400);
   atualizaParticulas(dt);
   processaFala();
-  atualizarCamera(dt);
 }
 function fogos(x, y) { const cor = CORES[(Math.random() * CORES.length) | 0]; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, v = 120 + Math.random() * 60; parts.push({ tp: 'faisca', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vida: 1.1, max: 1.1, cor, s: 3 }); } }
 
@@ -596,7 +621,43 @@ function fogos(x, y) { const cor = CORES[(Math.random() * CORES.length) | 0]; fo
 // Destaque: quando chega rosa, aproxima de quem mandou por ~3 s e volta.
 const TAN_V = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), TAN_H = TAN_V * cam.aspect;
 const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _q = new THREE.Vector3();
-let destaque = null, ultDestaque = -99;
+let destaque = null, ultEntradaZoom = -99;
+const filaDestaque = [];
+// Destaques da câmera:
+//  - entrada: zoom rápido (~2,4 s) em quem acabou de entrar (no máximo 1 a cada 4 s)
+//  - presente: câmera lenta + zoom + raio de sol até terminar o avanço (passa na frente das entradas)
+function pedirDestaque(c, tipo) {
+  if (fase !== 'corrida') return;
+  if (tipo === 'presente') {
+    if (destaque && destaque.c === c && destaque.tipo === 'presente') { destaque.t = Math.min(destaque.t, 0.8); return; }
+    if (filaDestaque.some(d => d.c === c && d.tipo === 'presente')) return;
+    for (let i = filaDestaque.length - 1; i >= 0; i--) if (filaDestaque[i].tipo === 'entrada') filaDestaque.splice(i, 1);
+    if (destaque && destaque.tipo === 'entrada') destaque = null;
+    if (filaDestaque.length < 5) filaDestaque.push({ c, tipo, t: 0 });
+  } else {
+    if (tempo - ultEntradaZoom < 4 || filaDestaque.length >= 2 || (destaque && destaque.tipo === 'presente')) return;
+    ultEntradaZoom = tempo; filaDestaque.push({ c, tipo, t: 0 });
+  }
+}
+const emCameraLenta = () => !!(destaque && destaque.tipo === 'presente' && destaque.t < 2.6);
+// raio de sol (cone de luz) + luz amarela em quem mandou presente
+const raio = new THREE.Group(); raio.visible = false; scene.add(raio);
+const texRaio = texCanvas(4, 128, (x, w, h) => { const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,240,170,0)'); gr.addColorStop(0.5, 'rgba(255,230,140,.55)'); gr.addColorStop(1, 'rgba(255,250,210,.95)'); x.fillStyle = gr; x.fillRect(0, 0, w, h); });
+const matRaio = new THREE.MeshBasicMaterial({ map: texRaio, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+{ const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.75, 16, 24, 1, true), matRaio); cone.position.y = 8; raio.add(cone);
+  const chaoLuz = new THREE.Mesh(new THREE.CircleGeometry(0.85, 24), new THREE.MeshBasicMaterial({ color: 0xffe88a, transparent: true, opacity: 0.5, depthWrite: false, blending: THREE.AdditiveBlending })); chaoLuz.rotation.x = -Math.PI / 2; chaoLuz.position.y = 0.04; raio.add(chaoLuz); raio.chaoLuz = chaoLuz; }
+const luzRaio = new THREE.PointLight(0xfff0b0, 0, 7, 1.5); scene.add(luzRaio);
+let raioForca = 0;
+function atualizarRaio(dt) {
+  const alvo = destaque && destaque.tipo === 'presente' ? destaque.c : null;
+  raioForca += ((alvo ? 1 : 0) - raioForca) * Math.min(1, dt * 4);
+  raio.visible = raioForca > 0.02;
+  if (alvo) { const z = raiaZ(alvo.lane) + alvo.zOff; raio.position.set(alvo.d, 0, z); luzRaio.position.set(alvo.d, 2.4, z);
+    if (tempo % 0.05 < dt) solta(alvo.d + (Math.random() - 0.5), 0.2 + Math.random() * 2.4, z + (Math.random() - 0.5), 0, 0.8, 0, '#fff3b0', 1, false); }
+  matRaio.opacity = 0.42 * raioForca * (0.85 + 0.15 * Math.sin(tempo * 9));
+  raio.chaoLuz.material.opacity = 0.5 * raioForca;
+  luzRaio.intensity = 6 * raioForca;
+}
 const camCentro = new THREE.Vector3(0, 0.9, 0);
 function base(angGraus, incl) { // vetores da câmera para um ângulo (0 = de frente) e inclinação para baixo
   const a = angGraus * Math.PI / 180, b = incl * Math.PI / 180;
@@ -639,20 +700,23 @@ function atualizarCamera(dt) {
     const inclFrente = lerp(21, 11, clamp((comp - 15) / 60, 0, 1));
     incl = lerp(inclFrente, 15, Math.abs(Math.sin(ang * Math.PI / 180)));
   }
-  // destaque (rosa): aproxima de quem mandou, depois volta para todos
+  // destaques (entrada / presente): aproxima da pessoa e depois volta para todos
   let D;
-  if (destaque && fase === 'corrida') {
-    destaque.t += dt;
-    if (destaque.t > 2.5 || !corredores.includes(destaque.c)) destaque = null;
-    else { const c = destaque.c; C.set(c.d, 1.1, raiaZ(c.lane) + c.zOff); D = 6.5; camModo = 'destaque'; }
+  if (fase !== 'corrida') { destaque = null; filaDestaque.length = 0; }
+  if (!destaque && filaDestaque.length) destaque = filaDestaque.shift();
+  if (destaque) {
+    destaque.t += dt; const c = destaque.c;
+    const fim = destaque.tipo === 'entrada' ? destaque.t > 2.4 : ((destaque.t > 2.6 && c.av < 0.3) || destaque.t > 7);
+    if (fim || !corredores.includes(c)) destaque = null;
+    else { const pres = destaque.tipo === 'presente'; C.set(c.d + (pres ? 0.6 : 0), 1.0, raiaZ(c.lane) + c.zOff); D = pres ? 5.6 : 6.2; ang = pres ? 28 : 38; incl = pres ? 19 : 24; camModo = 'destaque'; }
   }
   if (D === undefined) D = distNecessaria(pts, C, ang, incl);
   // suavização: o ângulo gira por fora (sem atravessar os zumbis); afasta rápido, aproxima devagar
   if (Math.abs(ang - angS) > 300) angS = ang;
   angS += (ang - angS) * Math.min(1, dt * 4);
-  distS += (D - distS) * Math.min(1, dt * (D > distS ? 5 : 1.5));
+  distS += (D - distS) * Math.min(1, dt * (D > distS ? 5 : (camModo === 'destaque' ? 4 : 1.5)));
   inclS += (incl - inclS) * Math.min(1, dt * 3);
-  camCentro.lerp(C, Math.min(1, dt * 4));
+  camCentro.lerp(C, Math.min(1, dt * (camModo === 'destaque' ? 7 : 4)));
   camAng = angS;
   base(angS, inclS);
   camPos.copy(camCentro).addScaledVector(_f, -distS);
@@ -679,10 +743,10 @@ function desenhar3D(dt) {
       if (faseT > 1.2) { b.root.visible = false; b.sombra.visible = false; continue; }
     }
     if (c.giro > 0) ry += c.giro * Math.PI * 4;
-    b.root.position.set(x, y, z); b.root.rotation.set(0, ry, c.av > 0.5 ? -0.15 : 0); b.root.scale.setScalar(s);
+    b.root.position.set(x, y, z); b.root.rotation.order = 'YXZ'; b.root.rotation.set(c.v > 0.2 && fase === 'corrida' ? (c.av > 0.5 ? 0.32 : 0.16) : 0, ry, 0); b.root.scale.setScalar(s);
     b.sombra.visible = true; b.sombra.position.set(x, 0.03, z); b.sombra.scale.setScalar(1 - c.pulo * 0.4);
     if (fase === 'contagem' || c.v < 0.2) b.toca(c.fin === 1 ? 'celebrate' : 'idle', 1);
-    else b.toca('walk', clamp(0.6 + c.v * 0.42, 1, 5));
+    else b.toca('corre', clamp(1.1 + c.v * 0.32, 1.6, 4.5));
     // animação: quem está longe da câmera atualiza menos vezes (mais leve)
     const longe = cam.position.distanceTo(b.root.position) > 45;
     if (!longe || quadro % 3 === 0) b.mixer.update(longe ? dt * 3 : dt);
@@ -791,6 +855,10 @@ function desenharPodio() {
 function desenharMomento() {
   if (!momentos.length) return;
   const m = momentos[0], t = m.t, e = t < 0.4 ? t / 0.4 : t > 3 ? (3.5 - t) / 0.5 : 1;
+  if (destaque && destaque.tipo === 'presente') { // durante o zoom: só a faixa em cima, sem tampar o zumbi
+    g.save(); g.globalAlpha = clamp(e, 0, 1); g.font = 'bold 30px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const txt = 'Valeu, ' + m.p.nome + '!'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, W / 2, 140); g.fillStyle = '#ffd60a'; g.fillText(txt, W / 2, 140); g.restore(); return;
+  }
   const s = 0.6 + 0.4 * Math.sin(Math.min(1, e) * Math.PI / 2);
   g.save(); g.globalAlpha = clamp(e, 0, 1); g.translate(W / 2, 250); g.scale(s, s);
   g.save(); g.rotate(t * 0.8); g.fillStyle = 'rgba(255,214,10,.35)'; for (let k = 0; k < 12; k++) { g.rotate(Math.PI / 6); g.beginPath(); g.moveTo(0, 0); g.lineTo(-16, -150); g.lineTo(16, -150); g.fill(); } g.restore();
@@ -844,7 +912,7 @@ function desenharUI() {
 let ant = performance.now();
 function loop(t) {
   const dt = Math.min(0.05, (t - ant) / 1000); ant = t;
-  if (pronto3D) { atualizar(dt); desenhar3D(dt); } else tempo += dt;
+  if (pronto3D) { const dts = dt * (emCameraLenta() ? 0.3 : 1); atualizar(dts); atualizarCamera(dt); atualizarRaio(dt); desenhar3D(dts); } else tempo += dt;
   desenharUI();
   requestAnimationFrame(loop);
 }
