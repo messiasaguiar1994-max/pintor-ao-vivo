@@ -163,7 +163,7 @@ setInterval(() => { if (musAudio) { const alvo = falando ? VOLUME * 0.35 : VOLUM
 //  CENA 3D
 // =====================================================================
 const scene = new THREE.Scene();
-const cam = new THREE.PerspectiveCamera(52, W / H, 0.1, 400);
+const cam = new THREE.PerspectiveCamera(52, W / H, 0.1, 900);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 2.1));
 const sol = new THREE.DirectionalLight(0xffffff, 2.0); sol.position.set(40, 80, 30); scene.add(sol);
 const mundo = new THREE.Group(); scene.add(mundo);
@@ -377,7 +377,7 @@ function npc(d) {
   return novoCorredor(p, d);
 }
 function tirar(c) { if (c.b) { soltarBoneco(c.b); c.b = null; } const i = corredores.indexOf(c); if (i >= 0) corredores.splice(i, 1); }
-const pontoEntrada = () => fase === 'contagem' ? -Math.random() * 3 : Math.max(0, camAlvoX - 12 - Math.random() * 6);
+const pontoEntrada = () => fase === 'contagem' ? -Math.random() * 3 : Math.max(0, camMeioX - 4 - Math.random() * 5);
 function montarLargada() {
   const agora = performance.now();
   corredores.forEach(c => { if (!c.npc && c.av > 0.5) c.p.pend = (c.p.pend || 0) + c.av; });
@@ -436,7 +436,7 @@ function presente(id, nome, fotos, qtd, diamantes) {
   const p = pessoa(id, nome, fotos);
   const rosas = Math.max(1, (qtd || 1) * Math.max(1, diamantes || 1));
   const c = entrar(p, true);
-  if (c) { c.coroa = c.coroa || 0.01; avancar(c, AV_ROSA * rosas, true); } else p.pend = (p.pend || 0) + AV_ROSA * rosas;
+  if (c) { c.coroa = c.coroa || 0.01; avancar(c, AV_ROSA * rosas, true); if (fase === 'corrida' && tempo - ultDestaque > 25) { destaque = { c, t: 0 }; ultDestaque = tempo; } } else p.pend = (p.pend || 0) + AV_ROSA * rosas;
   if (momentos.length < 6 && !momentos.some(m => m.p === p)) momentos.push({ p, t: 0 });
 }
 function coracoes(n) {
@@ -485,7 +485,7 @@ if (TESTE) addEventListener('keydown', (e) => {
   if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
   if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
 });
-window.__corrida = { pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+window.__corrida = { fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
 
 // limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
 setInterval(() => {
@@ -504,7 +504,7 @@ setInterval(() => {
 // =====================================================================
 //  LÓGICA + CÂMERA
 // =====================================================================
-let camAlvoX = 0, camMeioX = 0, camModo = 'frente', camAng = 0, camCiclo = 0, angS = 0, distS = 9, altS = 3.2;
+let camAlvoX = 0, camMeioX = 0, camModo = 'frente', camAng = 0, camCiclo = 0, angS = 0, distS = 10, inclS = 18;
 const camPos = new THREE.Vector3(10, 4, 0), camOlhar = new THREE.Vector3(0, 1, 0);
 function atualizar(dt) {
   tempo += dt; faseT += dt; vento = Math.max(0, vento - dt * 0.6);
@@ -589,29 +589,76 @@ function fogos(x, y) { const cor = CORES[(Math.random() * CORES.length) | 0]; fo
 
 // Câmera: de FRENTE (rosto dos zumbis) -> vai para o LADO por uns segundos -> gira 180° por trás -> volta para a frente
 // ângulo 0 = na frente (olhando de volta para eles), 90 = de lado, 180 = por trás
+// Câmera: SEMPRE enquadra todos os corredores. Calcula, para o ângulo atual, a distância
+// mínima para caber todo mundo (com folga para o placar em cima e a legenda embaixo).
+// Ciclo: FRENTE (rosto dos zumbis) -> LADO -> GIRO por trás -> FRENTE.
+// Se o pelotão estiver muito esticado, o "lado" vira diagonal para ninguém sumir.
+// Destaque: quando chega rosa, aproxima de quem mandou por ~3 s e volta.
+const TAN_V = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), TAN_H = TAN_V * cam.aspect;
+const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _q = new THREE.Vector3();
+let destaque = null, ultDestaque = -99;
+const camCentro = new THREE.Vector3(0, 0.9, 0);
+function base(angGraus, incl) { // vetores da câmera para um ângulo (0 = de frente) e inclinação para baixo
+  const a = angGraus * Math.PI / 180, b = incl * Math.PI / 180;
+  _f.set(-Math.cos(a) * Math.cos(b), -Math.sin(b), -Math.sin(a) * Math.cos(b)); // olhando para o centro
+  _r.crossVectors(_f, new THREE.Vector3(0, 1, 0)).normalize(); _u.crossVectors(_r, _f).normalize();
+}
+function pontosCorrida() {
+  const pts = [];
+  for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; const z = raiaZ(c.lane) + c.zOff; pts.push([c.d, 0, z], [c.d, 2.5, z]); }
+  return pts;
+}
+function caixa(pts) { let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9; for (const p of pts) { x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); z0 = Math.min(z0, p[2]); z1 = Math.max(z1, p[2]); } return { x0, x1, z0, z1 }; }
+function distNecessaria(pts, C, ang, incl) {
+  base(ang, incl);
+  const MH = 0.86, MV = 0.62; // folga: laterais e (placar em cima + legenda embaixo)
+  let D = 6;
+  for (const p of pts) {
+    _q.set(p[0] - C.x, p[1] - C.y, p[2] - C.z);
+    const qf = _q.dot(_f), qr = Math.abs(_q.dot(_r)), qu = _q.dot(_u);
+    D = Math.max(D, qr / (TAN_H * MH) - qf, Math.abs(qu - 0.15) / (TAN_V * MV) - qf);
+  }
+  return D;
+}
 function atualizarCamera(dt) {
-  let ang, dist, alt, olharY = 1.0;
-  if (fase === 'contagem') { ang = 0; dist = 9; alt = 3.2; camModo = 'frente'; }
-  else if (fase === 'podio') { ang = 0; dist = 11.5; alt = 3.4; olharY = 1.5; camModo = 'podio'; }
+  let ang, incl = 20, pts = pontosCorrida();
+  if (!pts.length) pts = [[0, 0, 0], [0, 2.5, 0]];
+  const bx = caixa(pts);
+  const C = new THREE.Vector3((bx.x0 + bx.x1) / 2, 0.9, (bx.z0 + bx.z1) / 2);
+  const comp = bx.x1 - bx.x0;
+  if (fase === 'contagem') { ang = 0; incl = 18; camModo = 'frente'; }
+  else if (fase === 'podio') { ang = 0; incl = 12; camModo = 'podio'; C.set(L + 26, 1.2, 0); pts = [[L + 26, 0, -2.4], [L + 26, 3.8, -2.4], [L + 26, 0, 2.4], [L + 26, 3.8, 2.4]]; }
   else {
     camCiclo += dt; const t = camCiclo % 30;
+    const ladoMax = comp > 60 ? 25 : comp > 30 ? 45 : comp > 18 ? 65 : 90; // pelotão esticado: diagonal em vez de lado
     if (t < 15) { ang = 0; camModo = 'frente'; }
-    else if (t < 17.5) { ang = 90 * suave((t - 15) / 2.5); camModo = 'indo para o lado'; }
-    else if (t < 24) { ang = 90; camModo = 'lado'; }
-    else { ang = 90 + 270 * suave((t - 24) / 6); camModo = 'giro'; }
-    const lado = Math.abs(Math.sin(ang * Math.PI / 180));
-    dist = lerp(14, 20, lado); alt = lerp(5.2, 4.6, lado);
+    else if (t < 17.5) { ang = ladoMax * suave((t - 15) / 2.5); camModo = 'indo para o lado'; }
+    else if (t < 24) { ang = ladoMax; camModo = 'lado'; }
+    else { ang = ladoMax + (360 - ladoMax) * suave((t - 24) / 6); camModo = 'giro'; }
+    // pelotão comprido: câmera mais "deitada", assim quem está longe aparece mais para o fundo (e não some)
+    const inclFrente = lerp(21, 11, clamp((comp - 15) / 60, 0, 1));
+    incl = lerp(inclFrente, 15, Math.abs(Math.sin(ang * Math.PI / 180)));
   }
-  // o ângulo é suavizado (e não a posição), assim a câmera faz a curva por fora, sem atravessar os zumbis
-  if (Math.abs(ang - angS) > 300) angS = ang; // fim do giro (360 -> 0)
-  const k = Math.min(1, dt * 4);
-  angS += (ang - angS) * k; distS += (dist - distS) * k; altS += (alt - altS) * k;
+  // destaque (rosa): aproxima de quem mandou, depois volta para todos
+  let D;
+  if (destaque && fase === 'corrida') {
+    destaque.t += dt;
+    if (destaque.t > 2.5 || !corredores.includes(destaque.c)) destaque = null;
+    else { const c = destaque.c; C.set(c.d, 1.1, raiaZ(c.lane) + c.zOff); D = 6.5; camModo = 'destaque'; }
+  }
+  if (D === undefined) D = distNecessaria(pts, C, ang, incl);
+  // suavização: o ângulo gira por fora (sem atravessar os zumbis); afasta rápido, aproxima devagar
+  if (Math.abs(ang - angS) > 300) angS = ang;
+  angS += (ang - angS) * Math.min(1, dt * 4);
+  distS += (D - distS) * Math.min(1, dt * (D > distS ? 5 : 1.5));
+  inclS += (incl - inclS) * Math.min(1, dt * 3);
+  camCentro.lerp(C, Math.min(1, dt * 4));
   camAng = angS;
-  const a = angS * Math.PI / 180, lado = Math.abs(Math.sin(a));
-  const fx = fase === 'corrida' ? lerp(camAlvoX, camMeioX, lado) : camAlvoX;
-  camPos.set(fx + Math.cos(a) * distS, altS, Math.sin(a) * distS);
-  camOlhar.lerp(new THREE.Vector3(fx, olharY, 0), Math.min(1, dt * 5));
-  cam.position.copy(camPos); cam.lookAt(camOlhar);
+  base(angS, inclS);
+  camPos.copy(camCentro).addScaledVector(_f, -distS);
+  if (camPos.y < 1.2) camPos.y = 1.2;
+  cam.position.copy(camPos); cam.lookAt(camCentro);
+  if (scene.fog) { scene.fog.near = distS + 40; scene.fog.far = distS + 260; }
 }
 
 // =====================================================================
@@ -621,7 +668,7 @@ const _v = new THREE.Vector3();
 let quadro = 0;
 function desenhar3D(dt) {
   quadro++;
-  atualizarAneis(camAlvoX);
+  atualizarAneis(camCentro.x);
   for (const c of corredores) {
     if (!c.b) c.b = novoBoneco(chave(c.p));
     const b = c.b, z = raiaZ(c.lane) + c.zOff;
@@ -637,7 +684,7 @@ function desenhar3D(dt) {
     if (fase === 'contagem' || c.v < 0.2) b.toca(c.fin === 1 ? 'celebrate' : 'idle', 1);
     else b.toca('walk', clamp(0.6 + c.v * 0.42, 1, 5));
     // animação: quem está longe da câmera atualiza menos vezes (mais leve)
-    const longe = Math.abs(x - camAlvoX) > 45;
+    const longe = cam.position.distanceTo(b.root.position) > 45;
     if (!longe || quadro % 3 === 0) b.mixer.update(longe ? dt * 3 : dt);
     c._sx = x; c._sy = y; c._sz = z;
   }
