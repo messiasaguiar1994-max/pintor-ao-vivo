@@ -109,7 +109,7 @@ function conectar(s) {
     const chaveC = 'corrida|' + (u.uniqueId || nome);
     if (Date.now() - (s.ultimos.get(chaveC) || 0) >= 800) {
       s.ultimos.set(chaveC, Date.now());
-      s.emitCorrida({ tipo: 'chat', nome, fotos: coletarFotos(u), id: u.uniqueId || nome });
+      s.emitCorrida({ tipo: 'chat', nome, fotos: coletarFotos(u), id: u.uniqueId || nome, texto: String(data.comment ?? data.content ?? '').slice(0, 120) });
     }
     const chave = 'chat|' + (u.uniqueId || nome);
     if (Date.now() - (s.ultimos.get(chave) || 0) < COOLDOWN_COMENTARIO) return;

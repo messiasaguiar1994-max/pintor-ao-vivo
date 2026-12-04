@@ -7,880 +7,282 @@
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden}
 canvas{display:block;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);touch-action:none}
+#ui{z-index:2;pointer-events:none}
 #cfg{position:fixed;right:10px;bottom:10px;width:46px;height:46px;border-radius:50%;border:0;background:#0008;color:#fff;font-size:24px;opacity:.12;transition:opacity .4s;display:none;z-index:5}
-#st{position:fixed;left:8px;bottom:8px;font:600 12px system-ui,sans-serif;color:#fff;background:#0009;padding:4px 9px;border-radius:10px;transition:opacity 1.2s;pointer-events:none}
+#st{position:fixed;left:8px;bottom:8px;font:600 12px system-ui,sans-serif;color:#fff;background:#0009;padding:4px 9px;border-radius:10px;transition:opacity 1.2s;pointer-events:none;z-index:4}
 </style>
 </head>
 <body>
-<canvas id="c" style="z-index:0"></canvas>
-<canvas id="c2" style="z-index:2;pointer-events:none"></canvas>
+<canvas id="ui"></canvas>
 <div id="st"></div>
 <button id="cfg" title="Configurações">⚙</button>
-<script>
-'use strict';
-// ================== CONFIGURAÇÃO ==================
-// Endereço: .../corrida?u=SEU_USUARIO   (sem ?u= abre a demonstração)
-// Opções:  &voz=0 (sem narrador)  &som=0 (sem efeitos)  &cam=1 (moldura para a sua câmera)  &teste=1 (teclas E, C, L, R, G)
+<script type="importmap">{"imports":{"three":"./c3d/three/three.module.min.js","three/addons/":"./c3d/three/addons/"}}</script>
+<script type="module">
+// =====================================================================
+//  CORRIDA MALUCA DA LIVE — 3D (zumbis do Casamento, esqueleto Mixamo)
+//  Endereço: .../corrida?u=SEU_USUARIO   (sem ?u= abre a demonstração)
+//  Opções: &voz=0  &som=0  &teste=1 (teclas E C L R G V)
+//  Regras: entrar na live/comentar = entra na corrida
+//          50 tep tep (curtidas) = sprint (avanço pequeno)
+//          1 rosa = super avanço (o dobro do sprint; 20 rosas = corrida inteira)
+// =====================================================================
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+
 const Q = new URLSearchParams(location.search);
 const BASE = (Q.get('s') || location.origin).replace(/\/+$/, '');
 const USR = (Q.get('u') || '').replace(/^@/, '').trim();
 const DEMO = !USR || Q.get('demo') === '1';
 const TESTE = DEMO || Q.get('teste') === '1';
 let VOZ = Q.get('voz') !== '0';
-let SOM = Q.get('som') !== '0';
-const CAM = Q.get('cam') === '1';
+const SOM = Q.get('som') !== '0';
 
 const W = 540, H = 960;
-const HOR = 430, PISTA_TOPO = 575, PISTA_BASE = 905, LANES = 8;
-const laneY = (i) => 604 + i * 38;
-const L = 520;               // tamanho da corrida (metros)
-const K = 5;                 // pixels por metro na tela
-const MAX_TORCIDA = 16;
-const INATIVO = 30000;       // sai do jogo quem fica 30 s sem interagir (o TikTok não avisa quem saiu da live)
+const L = 260;                 // tamanho da corrida (metros)
+const V_BASE = 3.3;            // velocidade normal (m/s) -> ~80 s de corrida
+const AV_ROSA = L / 20;        // 1 rosa = 1/20 da corrida
+const AV_TEP = AV_ROSA / 2;    // 50 tep tep = metade da rosa
+const V_DISPARO = 22;          // velocidade enquanto avança
+const CURTIDAS_SPRINT = 50;
+const RAIAS = 10, LARG_RAIA = 1.05, MAXP = 50;
+const ALTURA = 1.6;
+const INATIVO = 30000;
+const KEYS = ['zumbi_azul', 'goblin', 'tung_tung', 'palhaco', 'noivo_zumbi', 'noiva'];
+const DANCAS = ['samba', 'step', 'booty', 'twist', 'slide', 'soul', 'runningman', 'house', 'charleston', 'chicken'];
+const raiaZ = (l) => (l - (RAIAS - 1) / 2) * LARG_RAIA;
 
-const cv = document.getElementById('c'), cv2 = document.getElementById('c2');
-const ctxFundo = cv.getContext('2d'), ctxFrente = cv2.getContext('2d');
-let ctx = ctxFundo;
+// ---------------- tela ----------------
+const ui = document.getElementById('ui'), g = ui.getContext('2d');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.domElement.style.zIndex = 1;
+document.body.insertBefore(renderer.domElement, ui);
 let esc = 1;
 function ajustar() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   esc = Math.min(innerWidth / W, innerHeight / H);
-  for (const [c, g] of [[cv, ctxFundo], [cv2, ctxFrente]]) {
-    c.style.width = W * esc + 'px'; c.style.height = H * esc + 'px';
-    c.width = Math.round(W * esc * dpr); c.height = Math.round(H * esc * dpr);
-    g.setTransform(esc * dpr, 0, 0, esc * dpr, 0, 0);
-  }
-  if (window.Z3 && Z3.ajustar) Z3.ajustar(esc);
+  ui.style.width = W * esc + 'px'; ui.style.height = H * esc + 'px';
+  ui.width = Math.round(W * esc * dpr); ui.height = Math.round(H * esc * dpr);
+  g.setTransform(esc * dpr, 0, 0, esc * dpr, 0, 0);
+  renderer.setPixelRatio(Math.min(1.4, esc * dpr)); renderer.setSize(W, H, false);
+  renderer.domElement.style.width = W * esc + 'px'; renderer.domElement.style.height = H * esc + 'px';
 }
 addEventListener('resize', ajustar); ajustar();
-
-const stEl = document.getElementById('st');
-let stTmr;
+const stEl = document.getElementById('st'); let stTmr;
 function status(m, fica) { stEl.textContent = m; stEl.style.opacity = 1; clearTimeout(stTmr); if (!fica) stTmr = setTimeout(() => stEl.style.opacity = 0, 6000); }
 
-// ================== UTILIDADES ==================
+// ---------------- utilidades ----------------
 const rnd = (i, k) => { const s = Math.sin(i * 127.1 + k * 311.7) * 43758.5453; return s - Math.floor(s); };
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const suave = (t) => t * t * (3 - 2 * t);
 const CORES = ['#ff5a5f', '#ffb400', '#00c2a8', '#5b7cfa', '#c86bfa', '#ff7ac6', '#3ec300', '#ff8a3d', '#00a8e8', '#f2545b'];
 function limpaNome(n) { return String(n || 'Espectador').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 18) || 'Espectador'; }
 function nomeFala(n) { const t = String(n).replace(/[_\d.]+/g, ' ').replace(/[^\p{L}\s]/gu, '').replace(/\s+/g, ' ').trim(); return t || 'amigo'; }
-function rr(x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
-
-// Avatar redondo pré-desenhado (leve para o PC)
+function rr(x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
 function avatarDeImagem(img) {
-  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
-  g.beginPath(); g.arc(64, 64, 64, 0, 7); g.clip();
-  const s = Math.min(img.width, img.height);
-  g.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 128, 128);
-  return c;
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  x.beginPath(); x.arc(64, 64, 64, 0, 7); x.clip();
+  const s = Math.min(img.width, img.height); x.drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 128, 128); return c;
 }
 function avatarLetra(nome, cor) {
-  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
-  const gr = g.createLinearGradient(0, 0, 128, 128); gr.addColorStop(0, cor); gr.addColorStop(1, '#222');
-  g.fillStyle = gr; g.beginPath(); g.arc(64, 64, 64, 0, 7); g.fill();
-  g.fillStyle = '#fff'; g.font = 'bold 64px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  g.fillText((nome.match(/\p{L}/u) || ['?'])[0].toUpperCase(), 64, 70);
-  return c;
-}
-function avatarBicho(tipo, cor) {
-  const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d');
-  g.fillStyle = '#9fe3ff'; g.beginPath(); g.arc(64, 64, 64, 0, 7); g.fill();
-  g.fillStyle = cor;
-  if (tipo === 'coelho') { g.beginPath(); g.ellipse(46, 30, 10, 28, -0.15, 0, 7); g.ellipse(82, 30, 10, 28, 0.15, 0, 7); g.fill(); }
-  if (tipo === 'gato') { g.beginPath(); g.moveTo(30, 50); g.lineTo(38, 18); g.lineTo(58, 40); g.moveTo(98, 50); g.lineTo(90, 18); g.lineTo(70, 40); g.fill(); }
-  if (tipo === 'urso') { g.beginPath(); g.arc(36, 40, 15, 0, 7); g.arc(92, 40, 15, 0, 7); g.fill(); }
-  g.beginPath(); g.arc(64, 72, 42, 0, 7); g.fill();
-  g.fillStyle = '#fff'; g.beginPath(); g.ellipse(64, 86, 20, 14, 0, 0, 7); g.fill();
-  g.fillStyle = '#222'; g.beginPath(); g.arc(50, 66, 6, 0, 7); g.arc(78, 66, 6, 0, 7); g.fill();
-  g.fillStyle = '#fff'; g.beginPath(); g.arc(52, 64, 2, 0, 7); g.arc(80, 64, 2, 0, 7); g.fill();
-  g.fillStyle = '#e0607e'; g.beginPath(); g.arc(64, 80, 5, 0, 7); g.fill();
-  g.strokeStyle = '#222'; g.lineWidth = 3; g.beginPath(); g.arc(58, 88, 6, 0.2, 2.6); g.stroke(); g.beginPath(); g.arc(70, 88, 6, 0.5, 2.9); g.stroke();
-  return c;
+  const c = document.createElement('canvas'); c.width = c.height = 128; const x = c.getContext('2d');
+  const gr = x.createLinearGradient(0, 0, 128, 128); gr.addColorStop(0, cor); gr.addColorStop(1, '#222');
+  x.fillStyle = gr; x.beginPath(); x.arc(64, 64, 64, 0, 7); x.fill();
+  x.fillStyle = '#fff'; x.font = 'bold 64px system-ui,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText((nome.match(/\p{L}/u) || ['?'])[0].toUpperCase(), 64, 70); return c;
 }
 function carregarFoto(fotos, cb) {
   const lista = Array.isArray(fotos) ? fotos.slice(0, 6) : [];
-  (function tenta() {
-    if (!lista.length) return;
-    const i = new Image(); i.crossOrigin = 'anonymous';
-    i.onload = () => { try { cb(avatarDeImagem(i)); } catch (_) { tenta(); } };
-    i.onerror = tenta;
-    i.src = BASE + '/avatar?u=' + encodeURIComponent(lista.shift());
-  })();
+  (function tenta() { if (!lista.length) return; const i = new Image(); i.crossOrigin = 'anonymous';
+    i.onload = () => { try { cb(avatarDeImagem(i)); } catch (_) { tenta(); } }; i.onerror = tenta;
+    i.src = BASE + '/avatar?u=' + encodeURIComponent(lista.shift()); })();
 }
+const imgRosa = new Image(); imgRosa.src = './c3d/rosa.png';
 
-// ================== SONS (curtinhos, gerados no próprio jogo) ==================
+// ---------------- sons ----------------
 let AC = null;
 function ac() { if (!SOM) return null; try { if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)(); if (AC.state === 'suspended') AC.resume(); } catch (_) { return null; } return AC; }
 function bip(f0, f1, d, tipo, v, atraso) {
   const a = ac(); if (!a) return; const t = a.currentTime + (atraso || 0);
-  const o = a.createOscillator(), g = a.createGain(); o.type = tipo || 'sine';
+  const o = a.createOscillator(), gg = a.createGain(); o.type = tipo || 'sine';
   o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + d);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v || 0.12, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
-  o.connect(g); g.connect(a.destination); o.start(t); o.stop(t + d + 0.05);
+  gg.gain.setValueAtTime(0.0001, t); gg.gain.exponentialRampToValueAtTime(v || 0.12, t + 0.02); gg.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  o.connect(gg); gg.connect(a.destination); o.start(t); o.stop(t + d + 0.05);
 }
 const sfx = {
-  entra: () => { bip(500, 900, 0.12, 'triangle', 0.12); bip(900, 1300, 0.12, 'triangle', 0.1, 0.1); },
-  turbo: () => bip(220, 880, 0.25, 'sawtooth', 0.05),
-  pulo: () => bip(400, 700, 0.15, 'square', 0.04),
-  escorrega: () => bip(800, 150, 0.4, 'triangle', 0.08),
-  conta: (f) => bip(f, f, 0.18, 'square', 0.07),
+  entra: () => { bip(500, 900, 0.12, 'triangle', 0.1); bip(900, 1300, 0.12, 'triangle', 0.08, 0.1); },
+  sprint: () => bip(300, 900, 0.2, 'sawtooth', 0.04),
+  rosa: () => { bip(260, 1400, 0.45, 'sawtooth', 0.06); bip(700, 1600, 0.3, 'triangle', 0.06, 0.1); },
+  pulo: () => bip(400, 700, 0.15, 'square', 0.03),
+  escorrega: () => bip(800, 150, 0.4, 'triangle', 0.07),
+  conta: (f) => bip(f, f, 0.18, 'square', 0.06),
   vitoria: () => [523, 659, 784, 1047].forEach((f, i) => bip(f, f, 0.3, 'triangle', 0.12, i * 0.13)),
-  fogos: () => bip(1200, 200, 0.5, 'sine', 0.06),
+  fogos: () => bip(1200, 200, 0.5, 'sine', 0.05),
 };
 addEventListener('pointerdown', () => ac());
 
-// ================== NARRADOR (voz brasileira grátis) ==================
-// 1º tenta a voz em português que vem do servidor (/fala); se falhar, usa uma voz pt-BR do aparelho.
-// Nunca fala com voz de outro idioma.
-let vozPt = null, falaFila = [], falando = false, servidorFalaOk = !DEMO || location.protocol.startsWith('http');
+// ---------------- narrador (voz brasileira grátis do servidor; senão a do aparelho) ----------------
+let vozPt = null, falaFila = [], falando = false, servidorFalaOk = location.protocol.startsWith('http');
 function pegaVoz() { try { const vs = speechSynthesis.getVoices(); vozPt = vs.find(v => /pt.BR/i.test(v.lang) && /google|natural|online/i.test(v.name)) || vs.find(v => /pt.BR/i.test(v.lang)) || vs.find(v => /^pt/i.test(v.lang)) || null; } catch (_) {} }
 try { pegaVoz(); speechSynthesis.onvoiceschanged = pegaVoz; } catch (_) {}
-function fala(txt, prioridade) {
-  if (!VOZ) return;
-  if (prioridade) { falaFila.unshift(txt); falaFila.length = Math.min(falaFila.length, 3); }
-  else if (falaFila.length < 2) falaFila.push(txt);
-}
+function fala(txt, prio) { if (!VOZ) return; if (prio) { falaFila.unshift(txt); falaFila.length = Math.min(falaFila.length, 3); } else if (falaFila.length < 2) falaFila.push(txt); }
 function falaAparelho(txt) {
-  if (!vozPt) return false;
-  try { const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; u.voice = vozPt; u.rate = 1.08; u.pitch = 1.1;
-    falando = true; u.onend = u.onerror = () => { falando = false; }; speechSynthesis.speak(u); setTimeout(() => { falando = false; }, 8000); return true; } catch (_) { return false; }
+  if (!vozPt) return; try { const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; u.voice = vozPt; u.rate = 1.08; u.pitch = 1.1;
+    falando = true; u.onend = u.onerror = () => { falando = false; }; speechSynthesis.speak(u); setTimeout(() => { falando = false; }, 8000); } catch (_) {}
 }
 function processaFala() {
   if (!VOZ || falando || !falaFila.length) return;
   const txt = falaFila.shift();
   if (servidorFalaOk) {
-    falando = true;
-    const au = new Audio(BASE + '/fala?t=' + encodeURIComponent(txt.slice(0, 180)));
-    let acabou = false; const fim = () => { if (!acabou) { acabou = true; falando = false; } };
-    au.onended = fim;
-    au.onerror = () => { acabou = true; falando = false; servidorFalaOk = false; falaAparelho(txt); };
-    setTimeout(fim, 9000);
-    const pr = au.play(); if (pr && pr.catch) pr.catch(() => { if (!acabou) { acabou = true; falando = false; falaAparelho(txt); } });
+    falando = true; const au = new Audio(BASE + '/fala?t=' + encodeURIComponent(txt.slice(0, 180)));
+    let ok = false; const fim = () => { if (!ok) { ok = true; falando = false; } };
+    au.onended = fim; au.onerror = () => { ok = true; falando = false; servidorFalaOk = false; falaAparelho(txt); };
+    setTimeout(fim, 9000); const pr = au.play(); if (pr && pr.catch) pr.catch(() => { if (!ok) { ok = true; falando = false; falaAparelho(txt); } });
   } else falaAparelho(txt);
 }
 
-// ================== TEMAS (cenário muda a cada corrida) ==================
-function tiles(off, tw, fn) { const i0 = Math.floor(off / tw) - 1; for (let i = i0; i < i0 + Math.ceil(W / tw) + 3; i++) fn(i * tw - off, i); }
-function morro(off, base, amp, fq, cor) {
-  ctx.fillStyle = cor; ctx.beginPath(); ctx.moveTo(0, HOR + 5);
-  for (let x = 0; x <= W; x += 12) { const X = x + off; ctx.lineTo(x, base - amp * (Math.sin(X * fq) * 0.6 + Math.sin(X * fq * 2.3 + 1) * 0.3 + 0.5)); }
-  ctx.lineTo(W, HOR + 5); ctx.closePath(); ctx.fill();
-}
-function arvore(x, y, s, c1, c2) {
-  ctx.fillStyle = '#7a4a2a'; ctx.fillRect(x - 4 * s, y - 34 * s, 8 * s, 34 * s);
-  ctx.fillStyle = c1; ctx.beginPath(); ctx.arc(x, y - 50 * s, 24 * s, 0, 7); ctx.arc(x - 16 * s, y - 38 * s, 16 * s, 0, 7); ctx.arc(x + 16 * s, y - 38 * s, 16 * s, 0, 7); ctx.fill();
-  ctx.fillStyle = c2; ctx.beginPath(); ctx.arc(x - 7 * s, y - 56 * s, 10 * s, 0, 7); ctx.fill();
-}
-function pinheiro(x, y, s, cor, neve) {
-  ctx.fillStyle = '#6b4226'; ctx.fillRect(x - 4 * s, y - 16 * s, 8 * s, 16 * s);
-  for (let k = 0; k < 3; k++) {
-    const yy = y - 14 * s - k * 22 * s, w = (30 - k * 7) * s;
-    ctx.fillStyle = cor; ctx.beginPath(); ctx.moveTo(x - w, yy); ctx.lineTo(x + w, yy); ctx.lineTo(x, yy - 34 * s); ctx.closePath(); ctx.fill();
-    if (neve) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(x - w * 0.4, yy - 20 * s); ctx.lineTo(x + w * 0.4, yy - 20 * s); ctx.lineTo(x, yy - 34 * s); ctx.closePath(); ctx.fill(); }
-  }
-}
-function coqueiro(x, y, s, t) {
-  ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 7 * s; ctx.lineCap = 'round';
-  ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 10 * s, y - 50 * s, x + 4 * s, y - 95 * s); ctx.stroke();
-  const tx = x + 4 * s, ty = y - 95 * s, bal = Math.sin(t * 1.5 + x * 0.05) * 0.12;
-  ctx.strokeStyle = '#2f9e44'; ctx.lineWidth = 6 * s;
-  for (let k = 0; k < 6; k++) { const a = -Math.PI / 2 + (k - 2.5) * 0.55 + bal; ctx.beginPath(); ctx.moveTo(tx, ty); ctx.quadraticCurveTo(tx + Math.cos(a) * 30 * s, ty + Math.sin(a) * 30 * s - 8 * s, tx + Math.cos(a) * 46 * s, ty + Math.sin(a) * 46 * s + 14 * s); ctx.stroke(); }
-  ctx.fillStyle = '#6b3e1f'; ctx.beginPath(); ctx.arc(tx - 4 * s, ty + 4 * s, 5 * s, 0, 7); ctx.arc(tx + 5 * s, ty + 5 * s, 5 * s, 0, 7); ctx.fill();
-}
-function cacto(x, y, s) {
-  ctx.fillStyle = '#3d9a4f'; rr(x - 8 * s, y - 70 * s, 16 * s, 70 * s, 8 * s); ctx.fill();
-  rr(x - 26 * s, y - 50 * s, 10 * s, 26 * s, 5 * s); ctx.fill(); ctx.fillRect(x - 26 * s, y - 30 * s, 20 * s, 8 * s);
-  rr(x + 16 * s, y - 60 * s, 10 * s, 30 * s, 5 * s); ctx.fill(); ctx.fillRect(x + 6 * s, y - 36 * s, 18 * s, 8 * s);
-}
-const TEMAS = [
-  { nome: 'Cidade', ceu: ['#4fb8ff', '#c9efff'], chao: '#6cc24a', pista: '#c9563c', linha: 'rgba(255,255,255,.75)', frente: '#58b03c', part: 'passaro',
-    far(o, t) {
-      tiles(o, 120, (x, i) => { for (let b = 0; b < 2; b++) {
-        const bw = 44 + rnd(i, b) * 30, bh = 110 + rnd(i, b + 5) * 190, bx = x + b * 60;
-        ctx.fillStyle = ['#5d7fa8', '#6f8fb5', '#4f6e96'][(rnd(i, b + 9) * 3) | 0]; ctx.fillRect(bx, HOR - bh, bw, bh);
-        ctx.fillStyle = 'rgba(255,240,170,.55)';
-        for (let wy = HOR - bh + 12; wy < HOR - 14; wy += 20) for (let wx = bx + 7; wx < bx + bw - 8; wx += 13) if (rnd(wx + i, wy) > 0.45) ctx.fillRect(wx, wy, 6, 9);
-      } });
-    },
-    mid(o, t) { tiles(o, 110, (x, i) => { const r = rnd(i, 3); if (r < 0.55) arvore(x + 40, 568, 0.9 + rnd(i, 4) * 0.3, '#2e9d3e', '#5fd16b'); else if (r < 0.8) { ctx.fillStyle = '#444'; ctx.fillRect(x + 50, 470, 5, 98); ctx.fillStyle = '#ffe680'; ctx.beginPath(); ctx.arc(x + 52, 468, 9, 0, 7); ctx.fill(); } }); } },
-  { nome: 'Praia', ceu: ['#2fa8ff', '#fff0c2'], chao: '#f2d59b', pista: '#e8c486', linha: 'rgba(255,255,255,.8)', frente: '#f5dca8', part: 'gaivota',
-    far(o, t) {
-      const g = ctx.createLinearGradient(0, 330, 0, HOR); g.addColorStop(0, '#1d8fd6'); g.addColorStop(1, '#53c7f0'); ctx.fillStyle = g; ctx.fillRect(0, 330, W, HOR - 330);
-      ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 2;
-      for (let k = 0; k < 4; k++) { ctx.beginPath(); const yy = 350 + k * 22; for (let x = 0; x <= W; x += 10) ctx.lineTo(x, yy + Math.sin((x + o * (0.6 + k * 0.3)) * 0.05 + t * 2 + k) * 3); ctx.stroke(); }
-      tiles(o * 0.5, 260, (x, i) => { if (rnd(i, 1) > 0.5) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(x + 40, 360); ctx.lineTo(x + 40, 320); ctx.lineTo(x + 62, 356); ctx.closePath(); ctx.fill(); ctx.fillStyle = '#c0392b'; ctx.fillRect(x + 26, 358, 44, 7); } });
-    },
-    mid(o, t) { tiles(o, 130, (x, i) => { const r = rnd(i, 3); if (r < 0.6) coqueiro(x + 50, 568, 0.9 + rnd(i, 4) * 0.3, t); else if (r < 0.85) { ctx.fillStyle = '#ddd'; ctx.fillRect(x + 60, 520, 3, 48); ctx.fillStyle = ['#ff5a5f', '#ffb400', '#5b7cfa'][(rnd(i, 6) * 3) | 0]; ctx.beginPath(); ctx.moveTo(x + 30, 524); ctx.quadraticCurveTo(x + 61, 488, x + 92, 524); ctx.closePath(); ctx.fill(); } }); } },
-  { nome: 'Floresta', ceu: ['#6fcdff', '#e3fbd8'], chao: '#3f9b3a', pista: '#a8703f', linha: 'rgba(255,240,210,.7)', frente: '#2f8a2c', part: 'folha',
-    far(o, t) { morro(o * 0.5, 330, 90, 0.006, '#7cc4a0'); morro(o, 380, 70, 0.01, '#3e8f5a'); },
-    mid(o, t) { tiles(o, 70, (x, i) => { const r = rnd(i, 3); if (r < 0.75) pinheiro(x + 35, 568, 0.9 + rnd(i, 4) * 0.5, ['#1f7a3a', '#2a8f46', '#196b30'][(rnd(i, 5) * 3) | 0]); else { ctx.fillStyle = '#e74c3c'; ctx.beginPath(); ctx.arc(x + 35, 556, 12, Math.PI, 0); ctx.fill(); ctx.fillStyle = '#fff'; ctx.fillRect(x + 31, 556, 8, 12); ctx.beginPath(); ctx.arc(x + 31, 550, 2.5, 0, 7); ctx.arc(x + 39, 551, 2, 0, 7); ctx.fill(); } }); } },
-  { nome: 'Neve', ceu: ['#8fbfff', '#f1f7ff'], chao: '#f4f8ff', pista: '#d5e5f7', linha: 'rgba(90,140,210,.6)', frente: '#ffffff', part: 'neve',
-    far(o, t) {
-      tiles(o, 200, (x, i) => { const h = 150 + rnd(i, 1) * 130, w = 130 + rnd(i, 2) * 60, cx = x + 100;
-        ctx.fillStyle = '#7d93b8'; ctx.beginPath(); ctx.moveTo(cx - w, HOR); ctx.lineTo(cx, HOR - h); ctx.lineTo(cx + w, HOR); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(cx - w * 0.3, HOR - h * 0.7); ctx.lineTo(cx, HOR - h); ctx.lineTo(cx + w * 0.3, HOR - h * 0.7); ctx.lineTo(cx + w * 0.1, HOR - h * 0.62); ctx.lineTo(cx - w * 0.1, HOR - h * 0.68); ctx.fill(); });
-    },
-    mid(o, t) { tiles(o, 90, (x, i) => { const r = rnd(i, 3); if (r < 0.65) pinheiro(x + 45, 568, 0.9 + rnd(i, 4) * 0.4, '#2b6e4f', true); else if (r < 0.85) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x + 45, 552, 16, 0, 7); ctx.arc(x + 45, 524, 11, 0, 7); ctx.fill(); ctx.fillStyle = '#222'; ctx.beginPath(); ctx.arc(x + 41, 522, 1.8, 0, 7); ctx.arc(x + 49, 522, 1.8, 0, 7); ctx.fill(); ctx.fillStyle = '#ff7f27'; ctx.beginPath(); ctx.moveTo(x + 45, 526); ctx.lineTo(x + 57, 528); ctx.lineTo(x + 45, 530); ctx.fill(); ctx.fillStyle = '#d62828'; ctx.fillRect(x + 36, 532, 18, 4); } }); } },
-  { nome: 'Egito', ceu: ['#ffa94d', '#ffe9b5'], chao: '#e8c27a', pista: '#d9a55a', linha: 'rgba(255,250,230,.6)', frente: '#e2b86a', part: 'poeira',
-    far(o, t) {
-      morro(o * 0.4, 410, 30, 0.008, '#f0c987');
-      tiles(o, 220, (x, i) => { if (rnd(i, 1) > 0.35) { const h = 110 + rnd(i, 2) * 120, cx = x + 110;
-        ctx.fillStyle = '#d6a456'; ctx.beginPath(); ctx.moveTo(cx - h, HOR); ctx.lineTo(cx, HOR - h); ctx.lineTo(cx + h, HOR); ctx.fill();
-        ctx.fillStyle = '#b9873f'; ctx.beginPath(); ctx.moveTo(cx, HOR - h); ctx.lineTo(cx + h, HOR); ctx.lineTo(cx + h * 0.2, HOR); ctx.fill(); } });
-    },
-    mid(o, t) { tiles(o, 120, (x, i) => { const r = rnd(i, 3); if (r < 0.5) cacto(x + 50, 568, 0.8 + rnd(i, 4) * 0.4); else if (r < 0.8) coqueiro(x + 50, 568, 0.85, t); }); } },
-];
-let temaIdx = 0;
-const tema = () => TEMAS[temaIdx % TEMAS.length];
-
-// ================== ESTADO DO JOGO ==================
-let corredores = [];   // na pista
-let torcida = [];      // esperando a próxima corrida
-let obst = [];         // obstáculos na pista
-let parts = [];        // partículas
-let momentos = [];     // agradecimentos grandes no centro
-const vitorias = new Map();
-const conhecidos = new Map(); // id -> {nome, av, cor}
-let fase = 'contagem', faseT = 0, rodada = 1, cam = 0, camV = 0, scroll = 0, tempo = 0;
-let lugar = 1, primeiroFim = 0, lider = null, liderDesde = 0, ultFalaLider = 0, vento = 0, proxObst = 6, aviaoT = 18, aviao = null, podio = [];
-const BICHOS = [['urso', 'Zumbi Azul', '#5b7cfa', 'zumbi_azul'], ['gato', 'Goblin', '#3ec300', 'goblin'], ['urso', 'Tung Tung', '#a0704a', 'tung_tung'], ['coelho', 'Palhaço', '#ff5a5f', 'palhaco'], ['gato', 'Noivo Zumbi', '#7a6b8a', 'noivo_zumbi']];
-
-function pessoa(id, nome, fotos) {
-  let p = conhecidos.get(id);
-  if (!p) {
-    const cor = CORES[conhecidos.size % CORES.length];
-    p = { id, nome: limpaNome(nome), cor, av: avatarLetra(limpaNome(nome), cor), temFoto: false };
-    conhecidos.set(id, p);
-  }
-  p.nome = limpaNome(nome || p.nome);
-  if (!p.temFoto && fotos && fotos.length) { p.temFoto = true; carregarFoto(fotos, (av) => { p.av = av; }); }
-  if (p.fotoDemo && !p.temFoto) { p.temFoto = true; p.av = p.fotoDemo; }
-  return p;
-}
-function novoCorredor(p, lane, d, npc) {
-  return { p, lane, d, v: 0, bst: 0, ph: Math.random() * 7, wob: 0.6 + Math.random() * 0.7, pulo: 0, giro: 0, ult: performance.now(), npc: !!npc, fin: 0, coroa: 0, entra: 1 };
-}
-function npc(lane, d) {
-  const usados = new Set(corredores.filter(c => c.npc).map(c => c.p.id));
-  const b = BICHOS.find(b => !usados.has('npc:' + b[1])) || BICHOS[0];
-  const id = 'npc:' + b[1];
-  let p = conhecidos.get(id);
-  if (!p) { p = { id, nome: b[1], cor: b[2], av: avatarBicho(b[0], b[2]), npc: true, k3: b[3] }; conhecidos.set(id, p); }
-  return novoCorredor(p, lane, d, true);
-}
-function laneLivre() { const ocup = new Set(corredores.map(c => c.lane)); const ordem = [3, 4, 2, 5, 1, 6, 0, 7]; return ordem.find(l => !ocup.has(l)); }
-function montarLargada() {
-  const agora = performance.now();
-  // turbo que sobrou (rosas/curtidas) vai junto para a próxima corrida
-  corredores.forEach(c => { if (!c.npc && c.bst > 1) c.p.pend = (c.p.pend || 0) + c.bst; });
-  let humanos = corredores.filter(c => !c.npc && agora - c.ult < INATIVO).sort((a, b) => b.ult - a.ult).map(c => ({ p: c.p, ult: c.ult }));
-  while (humanos.length < LANES && torcida.length) { const t = torcida.shift(); humanos.push({ p: t.p, ult: t.ult }); }
-  humanos = humanos.slice(0, LANES);
-  corredores = [];
-  humanos.forEach((h) => { const c = novoCorredor(h.p, laneLivre(), 0); c.ult = h.ult; corredores.push(c); });
-  while (corredores.length < 3) corredores.push(npc(laneLivre(), 0));
-  corredores.forEach(c => { c.d = -Math.random() * 2; c.fin = 0; c.bst = c.p.pend || 0; c.p.pend = 0; c.entra = 1; });
-  obst = []; lugar = 1; primeiroFim = 0; cam = 0; proxObst = 7; podio = [];
-}
-
-// ================== EVENTOS DA LIVE ==================
-// Regras:
-//  - quem entra na live já entra na corrida (ou na arquibancada, se a pista estiver cheia)
-//  - comentário = turbo pequeno
-//  - cada 50 curtidas da pessoa = 1 sprint
-//  - cada rosa = 3 sprints de uma vez (quanto mais rosas, mais veloz)
-const SPRINT = 5;          // velocidade extra de 1 sprint
-const ROSA = 3 * SPRINT;   // 1 rosa = 3x o sprint
-const CURTIDAS_SPRINT = 50;
-const VEL_MAX_TURBO = 40;  // velocidade extra máxima; o turbo que sobra vira mais tempo nessa velocidade (sem limite)
-const ultimoTurbo = new Map();
-const curtidasPessoa = new Map();
-
-// Garante a pessoa na pista; se não couber, vai para a arquibancada. Devolve o corredor (ou null).
-function entrar(p, ativo) {
-  const agora = performance.now();
-  let c = corredores.find(c => c.p.id === p.id);
-  if (c) { if (ativo) c.ult = agora; return c; }
-  const ti = torcida.findIndex(t => t.p.id === p.id);
-  if (fase !== 'podio') {
-    let lane = laneLivre();
-    if (lane === undefined) { const b = corredores.find(c => c.npc); if (b) { lane = b.lane; poeira(telaX(b.d), laneY(b.lane), 14, '#fff'); corredores.splice(corredores.indexOf(b), 1); } }
-    // quem está interagindo toma o lugar de quem está parado há mais de 1 minuto
-    if (lane === undefined) {
-      const parado = corredores.filter(c => !c.npc && agora - c.ult > INATIVO).sort((a, b) => a.ult - b.ult)[0];
-      if (parado) { lane = parado.lane; poeira(telaX(parado.d), laneY(parado.lane), 14, '#fff'); corredores.splice(corredores.indexOf(parado), 1); }
-    }
-    if (lane !== undefined) {
-      if (ti >= 0) torcida.splice(ti, 1);
-      c = novoCorredor(p, lane, fase === 'contagem' ? 0 : Math.max(0, cam - 45));
-      if (p.pend) { c.bst = p.pend; p.pend = 0; }
-      corredores.push(c); sfx.entra(); poeira(telaX(c.d), laneY(lane), 16, p.cor);
-      fala(nomeFala(p.nome) + ' entrou na corrida!');
-      return c;
-    }
-  }
-  if (ti >= 0) { torcida[ti].pulo = 1; if (ativo) torcida[ti].ult = agora; }
-  else if (torcida.length < 40) { torcida.push({ p, pulo: 1, ult: agora }); sfx.entra(); }
-  return null;
-}
-function chegou(id, nome, fotos) { entrar(pessoa(id, nome, fotos), false); }
-function comentario(id, nome, fotos) {
-  const c = entrar(pessoa(id, nome, fotos), true);
-  const agora = performance.now();
-  if (c && agora - (ultimoTurbo.get(id) || 0) > 900) { ultimoTurbo.set(id, agora); turbo(c, 3); }
-}
-function curtidasDe(id, nome, fotos, n) {
-  curtidas(n);
-  if (!id) return;
-  const p = pessoa(id, nome, fotos);
-  let tot = (curtidasPessoa.get(id) || 0) + n, sprints = 0;
-  while (tot >= CURTIDAS_SPRINT) { tot -= CURTIDAS_SPRINT; sprints++; }
-  curtidasPessoa.set(id, tot);
-  const c = entrar(p, true);
-  if (!c && sprints) p.pend = (p.pend || 0) + SPRINT * sprints;
-  if (c && sprints) { turbo(c, SPRINT * sprints); if (Math.random() < 0.35) fala(nomeFala(p.nome) + ' deu um sprint!'); }
-}
-// Presente: cada rosa = 3 sprints. Outros presentes valem uma rosa por diamante.
-function presente(id, nome, fotos, qtd, diamantes) {
-  const p = pessoa(id, nome, fotos);
-  const rosas = Math.max(1, (qtd || 1) * Math.max(1, diamantes || 1));
-  const c = entrar(p, true);
-  if (c) { c.coroa = c.coroa || 0.01; c.rosas = (c.rosas || 0) + rosas; turbo(c, ROSA * rosas, true); }
-  else p.pend = (p.pend || 0) + ROSA * rosas;
-  if (momentos.length < 6 && !momentos.some(m => m.p === p)) momentos.push({ p, t: 0 });
-}
-function curtidas(n) {
-  vento = Math.min(3, vento + 0.15 * Math.min(n, 15));
-  const k = Math.min(10, 2 + n);
-  for (let i = 0; i < k; i++) parts.push({ tp: 'coracao', x: 470 + Math.random() * 50, y: 930, vx: -20 - Math.random() * 40, vy: -120 - Math.random() * 120, vida: 2.2, max: 2.2, cor: ['#ff4d6d', '#ff8fab', '#ffd166', '#ff5ec4'][i % 4], s: 10 + Math.random() * 8 });
-  torcida.forEach(t => { if (Math.random() < 0.5) t.pulo = 1; });
-}
-function turbo(c, forca, rosa) {
-  c.bst = c.bst + forca; sfx.turbo();
-  const n = rosa ? 24 : 8;
-  for (let i = 0; i < n; i++) parts.push({ tp: 'faisca', x: telaX(c.d) - 10, y: laneY(c.lane) - 30, vx: -80 - Math.random() * 160, vy: (Math.random() - 0.5) * 90, vida: rosa ? 0.9 : 0.5, max: rosa ? 0.9 : 0.5, cor: rosa ? ['#ff2e63', '#ff8fab', '#fff'][i % 3] : ['#ffd166', '#fff', c.p.cor][i % 3], s: 3 + Math.random() * 3 });
-}
-function poeira(x, y, n, cor) { for (let i = 0; i < n; i++) parts.push({ tp: 'po', x, y, vx: (Math.random() - 0.5) * 120, vy: -Math.random() * 90, vida: 0.7, max: 0.7, cor: cor || '#fff', s: 4 + Math.random() * 5 }); }
-
-// Conexão com o servidor (mesmo servidor do Pintor, rota /events com modo=corrida)
-let es = null, ultimoEvento = 0;
-function conectar() {
-  if (DEMO) return;
-  try { if (es) es.close(); } catch (_) {}
-  status('Conectando na live de @' + USR + '...', true);
-  es = new EventSource(BASE + '/events?modo=corrida&usuario=' + encodeURIComponent(USR));
-  es.onmessage = (e) => {
-    let d; try { d = JSON.parse(e.data); } catch (_) { return; }
-    ultimoEvento = Date.now();
-    if (d.tipo === 'status') { status(d.msg || d.estado, d.estado !== 'conectado'); return; }
-    const id = String(d.id || d.nome || 'x');
-    if (d.tipo === 'chat') comentario(id, d.nome, d.fotos);
-    else if (d.tipo === 'chegou') chegou(id, d.nome, d.fotos);
-    else if (d.tipo === 'curtida') curtidasDe(d.id ? id : '', d.nome, d.fotos, +d.n || 1);
-    else if (d.tipo === 'presente') presente(id, d.nome, d.fotos, +d.qtd || 1, +d.diamantes || 1);
-  };
-  es.onerror = () => status('Sem conexão com o servidor... tentando de novo', true);
-}
-conectar();
-
-// ================== DEMONSTRAÇÃO / TESTE ==================
-const NOMES = ['Bia', 'Joao_123', 'Carla', 'Pedrinho', 'Ana.luz', 'Marcos', 'Juju', 'Rafa', 'Lucas22', 'Duda', 'Gabi', 'Teteu', 'Lari', 'Nando', 'Vivi', 'Caio', 'Mel', 'Davi', 'Lia', 'Tiago'];
-function fakeId() { return 'demo' + ((Math.random() * NOMES.length) | 0); }
-function fakeNome(id) { return NOMES[+id.slice(4)]; }
-function demoComenta() { const id = fakeId(); comentario(id, fakeNome(id), null); }
-function demoChega() { const id = fakeId(); chegou(id, fakeNome(id), null); }
-function demoCurte(n) { const id = fakeId(); curtidasDe(id, fakeNome(id), null, n); }
-function demoRosa(q) { const id = fakeId(); presente(id, fakeNome(id), null, q || 1, 1); }
-if (DEMO) {
-  status(window.Capacitor ? 'DEMONSTRAÇÃO' : 'DEMONSTRAÇÃO — abra com ?u=SEU_USUARIO para ligar na live', true);
-  setInterval(() => { if (Math.random() < 0.6) demoChega(); }, 2500);
-  setInterval(() => { if (Math.random() < 0.5) demoComenta(); }, 2000);
-  setInterval(() => demoCurte(5 + (Math.random() * 20 | 0)), 700);
-  setInterval(() => demoRosa(Math.random() < 0.3 ? 3 : 1), 11000);
-}
-if (TESTE) addEventListener('keydown', (e) => {
-  const k = e.key.toLowerCase();
-  if (k === 'e') demoChega();
-  if (k === 'c') demoComenta();
-  if (k === 'l') demoCurte(50);
-  if (k === 'r') demoRosa(1);
-  if (k === 'g') demoRosa(5);
-  if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
-});
-
-// ================== MÚSICAS (escolhidas na tela inicial do app) ==================
+// ---------------- músicas escolhidas no app ----------------
 let musicas = [], musIdx = 0, musAudio = null, musUrl = null;
 const VOLUME = (() => { try { const v = localStorage.getItem('corr_volume'); return v === null ? 0.6 : clamp(+v / 100, 0, 1); } catch (_) { return 0.6; } })();
 function tocarProxima() {
-  if (!musicas.length) return;
-  if (musUrl) URL.revokeObjectURL(musUrl);
-  const m = musicas[musIdx % musicas.length]; musIdx++;
-  musUrl = URL.createObjectURL(m.blob);
+  if (!musicas.length) return; if (musUrl) URL.revokeObjectURL(musUrl);
+  const m = musicas[musIdx % musicas.length]; musIdx++; musUrl = URL.createObjectURL(m.blob);
   if (!musAudio) { musAudio = new Audio(); musAudio.onended = tocarProxima; musAudio.onerror = () => setTimeout(tocarProxima, 500); }
-  musAudio.src = musUrl; musAudio.volume = VOLUME;
-  const pr = musAudio.play(); if (pr && pr.catch) pr.catch(() => {});
+  musAudio.src = musUrl; musAudio.volume = VOLUME; const pr = musAudio.play(); if (pr && pr.catch) pr.catch(() => {});
 }
-try {
-  const r = indexedDB.open('corrida', 1);
-  r.onupgradeneeded = () => r.result.createObjectStore('musicas', { keyPath: 'id', autoIncrement: true });
-  r.onsuccess = () => {
-    const t = r.result.transaction('musicas').objectStore('musicas').getAll();
-    t.onsuccess = () => { musicas = (t.result || []).sort(() => Math.random() - 0.5); if (musicas.length && VOLUME > 0) tocarProxima(); };
-  };
-} catch (_) {}
-// se o aparelho bloquear o som até um toque, começa no primeiro toque
+try { const r = indexedDB.open('corrida', 1); r.onupgradeneeded = () => r.result.createObjectStore('musicas', { keyPath: 'id', autoIncrement: true });
+  r.onsuccess = () => { const t = r.result.transaction('musicas').objectStore('musicas').getAll(); t.onsuccess = () => { musicas = (t.result || []).sort(() => Math.random() - 0.5); if (musicas.length && VOLUME > 0) tocarProxima(); }; }; } catch (_) {}
 addEventListener('pointerdown', () => { if (musAudio && musAudio.paused && musicas.length) musAudio.play().catch(() => {}); });
-// abaixa a música enquanto o narrador fala
 setInterval(() => { if (musAudio) { const alvo = falando ? VOLUME * 0.35 : VOLUME; musAudio.volume += (alvo - musAudio.volume) * 0.5; } }, 100);
+(() => { const b = document.getElementById('cfg'); if (!window.Capacitor) return; b.style.display = 'block';
+  let t; addEventListener('pointerdown', () => { b.style.opacity = 1; clearTimeout(t); t = setTimeout(() => b.style.opacity = 0.12, 4000); });
+  b.onclick = () => { try { if (musAudio) musAudio.pause(); speechSynthesis.cancel(); } catch (_) {} location.href = 'index.html'; }; })();
 
-// ================== BOTÃO DE VOLTAR ÀS CONFIGURAÇÕES (só no app) ==================
-(() => {
-  const b = document.getElementById('cfg');
-  if (!window.Capacitor) return; // no LIVE Studio não aparece
-  b.style.display = 'block';
-  let t; const mostra = () => { b.style.opacity = 1; clearTimeout(t); t = setTimeout(() => b.style.opacity = 0.12, 4000); };
-  addEventListener('pointerdown', mostra);
-  b.onclick = () => { try { if (musAudio) musAudio.pause(); speechSynthesis.cancel(); } catch (_) {} location.href = 'index.html'; };
-})();
+// =====================================================================
+//  CENA 3D
+// =====================================================================
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(52, W / H, 0.1, 400);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 2.1));
+const sol = new THREE.DirectionalLight(0xffffff, 2.0); sol.position.set(40, 80, 30); scene.add(sol);
+const mundo = new THREE.Group(); scene.add(mundo);
 
-// ================== LIMPEZA: quem saiu da live (30 s sem interagir) ==================
-setInterval(() => {
-  const agora = performance.now();
-  torcida = torcida.filter(t => agora - t.ult <= INATIVO);
-  if (fase === 'podio') return;
-  for (const c of corredores.slice()) {
-    if (c.npc || agora - c.ult <= INATIVO) continue;
-    poeira(telaX(c.d), laneY(c.lane), 14, '#fff');
-    corredores.splice(corredores.indexOf(c), 1);
-    const t = torcida.shift();
-    if (t) { const nc = novoCorredor(t.p, c.lane, fase === 'contagem' ? 0 : Math.max(0, cam - 45)); nc.ult = t.ult; if (t.p.pend) { nc.bst = t.p.pend; t.p.pend = 0; } corredores.push(nc); sfx.entra(); fala(nomeFala(t.p.nome) + ' entrou na corrida!'); }
-  }
-  while (corredores.length < 3) { const l = laneLivre(); if (l === undefined) break; corredores.push(npc(l, fase === 'contagem' ? 0 : Math.max(0, cam - 45))); }
-}, 1000);
+function texCanvas(w, h, fn, rep) { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; if (rep) { t.wrapS = t.wrapT = THREE.RepeatWrapping; } t.anisotropy = 4; return t; }
+const LAMB = (cor) => new THREE.MeshLambertMaterial({ color: cor });
 
-// ================== LÓGICA ==================
-const telaX = (d) => 270 + (d - cam) * K;
-function atualizar(dt) {
-  tempo += dt; faseT += dt; vento = Math.max(0, vento - dt * 0.6);
-  const agora = performance.now();
-
-  if (fase === 'contagem') {
-    const antes = Math.ceil(3 - (faseT - dt)), depois = Math.ceil(3 - faseT);
-    if (faseT - dt <= 0.01) { fala('Preparar... ' + tema().nome + '!', true); }
-    if (depois !== antes && depois >= 1 && depois <= 3) sfx.conta(440);
-    if (faseT >= 3.6) { fase = 'corrida'; faseT = 0; sfx.conta(880); }
-  }
-
-  const correndo = fase !== 'contagem';
-  const ativos = corredores.filter(c => !c.fin);
-  const base = ativos.length ? ativos : corredores;
-  const media = base.reduce((s, c) => s + c.d, 0) / Math.max(1, base.length);
-  const maxD = Math.max(...corredores.map(c => c.d), 0);
-
-  for (const c of corredores) {
-    c.entra = Math.max(0, c.entra - dt * 2);
-    if (c.bst > VEL_MAX_TURBO) c.bst -= 12 * dt; else c.bst *= Math.exp(-dt * 1.1);
-    c.pulo = Math.max(0, c.pulo - dt * 1.8);
-    c.giro = Math.max(0, c.giro - dt);
-    c.coroa = c.coroa ? Math.min(1, c.coroa + dt) : 0;
-    if (correndo) {
-      let v = 7.2 + Math.sin(tempo * 0.7 + c.ph) * c.wob + (media - c.d) * (c.d > media ? 0.015 : 0.06) + vento * 0.5 + Math.min(c.bst, VEL_MAX_TURBO);
-      if (c.npc) v -= 0.5;
-      if (c.giro > 0) v *= 0.35;
-      if (fase === 'podio') v = 7;
-      c.v = Math.max(2, v); c.d += c.v * dt;
-    } else c.v = 0;
-    if (fase === 'corrida' && !c.fin && c.d >= L) {
-      c.fin = lugar++;
-      if (c.fin === 1) {
-        primeiroFim = tempo; sfx.vitoria();
-        if (!c.npc) vitorias.set(c.p.id, (vitorias.get(c.p.id) || 0) + 1);
-        fala(nomeFala(c.p.nome) + ' venceu a corrida!', true);
-        for (let i = 0; i < 60; i++) parts.push({ tp: 'confete', x: telaX(L), y: 560 + Math.random() * 300, vx: (Math.random() - 0.5) * 300, vy: -200 - Math.random() * 250, vida: 2.5, max: 2.5, cor: CORES[i % CORES.length], s: 6, r: Math.random() * 6 });
-      }
-    }
-    // obstáculos
-    for (const o of obst) {
-      if (o.feito.has(c) || (o.lane >= 0 && o.lane !== c.lane)) continue;
-      if (c.d >= o.d) {
-        o.feito.add(c);
-        if (o.tp === 'barreira') { c.pulo = 1; if (Math.abs(telaX(c.d) - 270) < 300) sfx.pulo(); }
-        else if (o.tp === 'banana') { if (c.bst > 3) c.pulo = 1; else { c.giro = 1; sfx.escorrega(); } }
-        else if (o.tp === 'turbo') turbo(c, 4);
-      }
-    }
-  }
-  // câmera segue o pelotão
-  const alvo = fase === 'contagem' ? 0 : (maxD + media) / 2;
-  const nc = cam + (alvo - cam) * Math.min(1, dt * 1.8);
-  camV = (nc - cam) / Math.max(dt, 0.001); cam = nc;
-  scroll += (fase === 'contagem' ? 40 : 40 + Math.max(0, camV) * 32) * dt;
-
-  if (fase === 'corrida') {
-    proxObst -= dt;
-    if (proxObst <= 0 && maxD < L - 90) {
-      proxObst = 7 + Math.random() * 6;
-      const d0 = cam + 70, r = Math.random();
-      if (r < 0.35) obst.push({ tp: 'barreira', d: d0, lane: -1, feito: new Set() });
-      else { const tp = r < 0.7 ? 'banana' : 'turbo'; const ls = [0, 1, 2, 3, 4, 5, 6, 7].sort(() => Math.random() - 0.5).slice(0, 3); ls.forEach((l, k) => obst.push({ tp, d: d0 + k * 6, lane: l, feito: new Set() })); }
-    }
-    obst = obst.filter(o => o.d > cam - 80);
-    // troca de líder
-    const top = corredores.slice().sort((a, b) => b.d - a.d)[0];
-    if (top && top !== lider) { lider = top; liderDesde = tempo; }
-    if (lider && tempo - liderDesde > 1.5 && tempo - ultFalaLider > 9 && maxD > 40 && maxD < L - 30 && lider._anunciado !== rodada) {
-      ultFalaLider = tempo; lider._anunciado = rodada; fala(nomeFala(lider.p.nome) + ' está na frente!');
-    }
-    const finalizados = corredores.filter(c => c.fin).length;
-    if (primeiroFim && (finalizados >= Math.min(3, corredores.length) || tempo - primeiroFim > 10)) {
-      fase = 'podio'; faseT = 0;
-      podio = corredores.slice().sort((a, b) => (a.fin || 99) - (b.fin || 99) || b.d - a.d).slice(0, 3);
-    }
-  } else if (fase === 'podio' && faseT > 9) {
-    rodada++; temaIdx++; fase = 'contagem'; faseT = 0; montarLargada();
-  }
-
-  // torcida
-  torcida.forEach(t => { t.pulo = Math.max(0, t.pulo - dt * 1.5); });
-  // avião com faixa (aparece e some)
-  aviaoT -= dt;
-  if (!aviao && aviaoT <= 0) { aviao = { x: W + 260 }; aviaoT = 50; }
-  if (aviao) { aviao.x -= 95 * dt; if (aviao.x < -420) aviao = null; }
-  // momentos (agradecimentos)
-  if (momentos.length) {
-    const m = momentos[0];
-    if (m.t === 0) { fala('Valeu, ' + nomeFala(m.p.nome) + '!', true); sfx.fogos(); }
-    m.t += dt;
-    if (Math.random() < dt * 4) fogos(80 + Math.random() * 380, 90 + Math.random() * 220);
-    if (m.t > 4) momentos.shift();
-  }
-  // partículas de ambiente
-  ambiente(dt);
-  for (const p of parts) { p.vida -= dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.tp === 'confete' || p.tp === 'faisca2') p.vy += 380 * dt; if (p.tp === 'po') p.vy += 150 * dt; if (p.tp === 'coracao') p.vx += Math.sin(p.vida * 5) * 8; }
-  parts = parts.filter(p => p.vida > 0 && p.y < H + 40);
-  if (parts.length > 500) parts.splice(0, parts.length - 500);
-  processaFala();
+// pista (textura com as raias, rola junto com a câmera)
+const LARG_PISTA = RAIAS * LARG_RAIA + 1.2;
+let pistaMat, pista, chao, chaoMat;
+function texPista(cor, linha) {
+  return texCanvas(256, 256, (x, w, h) => {
+    x.fillStyle = cor; x.fillRect(0, 0, w, h);
+    x.fillStyle = 'rgba(0,0,0,.05)'; for (let i = 0; i < 300; i++) x.fillRect(Math.random() * w, Math.random() * h, 2, 2);
+    x.fillStyle = linha; const borda = (0.6 / LARG_PISTA) * h;
+    for (let i = 1; i < RAIAS; i++) { const y = borda + i * (h - 2 * borda) / RAIAS; x.fillRect(0, y - 1.5, w * 0.6, 3); }
+    x.fillStyle = '#fff'; x.fillRect(0, borda - 3, w, 4); x.fillRect(0, h - borda - 1, w, 4);
+  }, true);
 }
-function fogos(x, y) {
-  const cor = CORES[(Math.random() * CORES.length) | 0];
-  for (let i = 0; i < 26; i++) { const a = i / 26 * Math.PI * 2, v = 120 + Math.random() * 60; parts.push({ tp: 'faisca2', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vida: 1.1, max: 1.1, cor, s: 3 }); }
-}
-let ambT = 0;
-function ambiente(dt) {
-  ambT -= dt; if (ambT > 0) return;
-  const tp = tema().part;
-  if (tp === 'neve') { ambT = 0.05; parts.push({ tp: 'neve', x: Math.random() * W + 60, y: -10, vx: -30 - Math.random() * 30, vy: 50 + Math.random() * 50, vida: 20, max: 20, cor: '#fff', s: 2 + Math.random() * 3 }); }
-  else if (tp === 'folha') { ambT = 0.35; parts.push({ tp: 'folha', x: W + 10, y: 150 + Math.random() * 350, vx: -90 - Math.random() * 60, vy: 20 + Math.random() * 30, vida: 9, max: 9, cor: ['#e9a23b', '#c44536', '#7cb518'][(Math.random() * 3) | 0], s: 6, r: Math.random() * 6 }); }
-  else if (tp === 'poeira') { ambT = 0.25; parts.push({ tp: 'neve', x: W + 10, y: 300 + Math.random() * 260, vx: -140 - Math.random() * 80, vy: (Math.random() - 0.5) * 20, vida: 6, max: 6, cor: 'rgba(255,230,180,.7)', s: 2 + Math.random() * 2 }); }
-  else { ambT = 2.5; parts.push({ tp: 'passaro', x: W + 20, y: 60 + Math.random() * 200, vx: -50 - Math.random() * 40, vy: (Math.random() - 0.5) * 10, vida: 16, max: 16, cor: tp === 'gaivota' ? '#fff' : '#333', s: 7 + Math.random() * 4 }); }
-}
+pistaMat = new THREE.MeshLambertMaterial({ map: texPista('#c9563c', 'rgba(255,255,255,.8)') });
+pista = new THREE.Mesh(new THREE.PlaneGeometry(400, LARG_PISTA), pistaMat); pista.rotation.x = -Math.PI / 2; pista.position.y = 0.01; mundo.add(pista);
+pistaMat.map.repeat.set(400 / 8, 1);
+chaoMat = LAMB('#6cc24a');
+chao = new THREE.Mesh(new THREE.PlaneGeometry(900, 500), chaoMat); chao.rotation.x = -Math.PI / 2; mundo.add(chao);
+// largada e chegada
+const xadrez = texCanvas(64, 64, (x) => { for (let i = 0; i < 8; i++) for (let j = 0; j < 8; j++) { x.fillStyle = (i + j) % 2 ? '#111' : '#fff'; x.fillRect(i * 8, j * 8, 8, 8); } }, true);
+const largada = new THREE.Mesh(new THREE.PlaneGeometry(0.4, LARG_PISTA), LAMB('#ffffff')); largada.rotation.x = -Math.PI / 2; largada.position.set(0, 0.02, 0); mundo.add(largada);
+const chegada = new THREE.Group(); chegada.position.x = L; mundo.add(chegada);
+{ const xm = new THREE.MeshLambertMaterial({ map: xadrez.clone() }); xm.map.repeat.set(1, 8); xm.map.needsUpdate = true;
+  const faixa = new THREE.Mesh(new THREE.PlaneGeometry(1.2, LARG_PISTA), xm); faixa.rotation.x = -Math.PI / 2; faixa.position.y = 0.02; chegada.add(faixa);
+  const poste = new THREE.CylinderGeometry(0.15, 0.15, 4.5, 8); const pm = LAMB('#eeeeee');
+  for (const z of [-LARG_PISTA / 2 - 0.3, LARG_PISTA / 2 + 0.3]) { const p = new THREE.Mesh(poste, pm); p.position.set(0, 2.25, z); chegada.add(p); }
+  const bm = new THREE.MeshLambertMaterial({ map: xadrez.clone(), side: THREE.DoubleSide }); bm.map.repeat.set(12, 1); bm.map.needsUpdate = true;
+  const banner = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.9, LARG_PISTA + 0.8), bm); banner.position.y = 4.3; chegada.add(banner); }
+// pódio
+const podio3d = new THREE.Group(); podio3d.position.set(L + 26, 0, 0); mundo.add(podio3d);
+const POD = [[0, 1.2, '#ffd60a'], [-1.6, 0.8, '#d9dde3'], [1.6, 0.55, '#e09f5a']];
+POD.forEach(([z, h, c]) => { const m = new THREE.Mesh(new THREE.BoxGeometry(1.5, h, 1.5), LAMB(c)); m.position.set(0, h / 2, z); podio3d.add(m); });
 
-// ================== DESENHO ==================
-function desenharCenario() {
+// ---------------- cenários (mudam a cada corrida) ----------------
+const TEMAS = [
+  { nome: 'Cidade', ceu: ['#4fb8ff', '#d6f1ff'], chao: '#6cc24a', pista: '#c9563c', linha: 'rgba(255,255,255,.8)', perto: ['arvore', 'poste', 'arvore', 'banco'], longe: ['predio', 'predio', 'predio'] },
+  { nome: 'Praia', ceu: ['#2fa8ff', '#fff0c2'], chao: '#f2d59b', pista: '#e2b878', linha: 'rgba(255,255,255,.85)', perto: ['coqueiro', 'guarda', 'coqueiro'], longe: ['mar', 'ilha', 'mar'] },
+  { nome: 'Floresta', ceu: ['#6fcdff', '#e3fbd8'], chao: '#3f9b3a', pista: '#a8703f', linha: 'rgba(255,240,210,.75)', perto: ['pinheiro', 'cogumelo', 'pinheiro', 'pinheiro'], longe: ['morro', 'pinheiroG', 'morro'] },
+  { nome: 'Neve', ceu: ['#8fbfff', '#f1f7ff'], chao: '#f4f8ff', pista: '#cfdff2', linha: 'rgba(80,130,200,.65)', perto: ['pinheiroN', 'boneco', 'pinheiroN'], longe: ['montanha', 'montanha'] },
+  { nome: 'Egito', ceu: ['#ffa94d', '#ffe9b5'], chao: '#e8c27a', pista: '#d9a55a', linha: 'rgba(255,250,230,.7)', perto: ['cacto', 'coqueiro', 'cacto'], longe: ['piramide', 'duna', 'piramide'] },
+];
+const texJanelas = texCanvas(64, 128, (x, w, h) => { x.fillStyle = '#6f8fb5'; x.fillRect(0, 0, w, h); for (let j = 6; j < h - 6; j += 14) for (let i = 6; i < w - 6; i += 14) { x.fillStyle = Math.random() > 0.45 ? '#ffe9a0' : '#3d5578'; x.fillRect(i, j, 8, 9); } }, true);
+function prop(tipo, s) {
+  const G = new THREE.Group(); const add = (geo, cor, x, y, z, ry) => { const m = new THREE.Mesh(geo, typeof cor === 'string' ? LAMB(cor) : cor); m.position.set(x, y, z); if (ry) m.rotation.y = ry; G.add(m); return m; };
+  switch (tipo) {
+    case 'arvore': add(new THREE.CylinderGeometry(0.15, 0.2, 1.6), '#7a4a2a', 0, 0.8, 0); add(new THREE.IcosahedronGeometry(1.1, 0), '#2e9d3e', 0, 2.2, 0); add(new THREE.IcosahedronGeometry(0.7, 0), '#5fd16b', 0.4, 2.7, 0.2); break;
+    case 'poste': add(new THREE.CylinderGeometry(0.07, 0.09, 3.6), '#444', 0, 1.8, 0); add(new THREE.SphereGeometry(0.25, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffe680' }), 0, 3.7, 0); break;
+    case 'banco': add(new THREE.BoxGeometry(1.6, 0.12, 0.5), '#a0522d', 0, 0.5, 0); add(new THREE.BoxGeometry(1.6, 0.5, 0.1), '#a0522d', 0, 0.8, 0.25); break;
+    case 'predio': { const h = 10 + s * 22, w = 6 + s * 5; const t = texJanelas.clone(); t.repeat.set(w / 4, h / 4); t.needsUpdate = true; add(new THREE.BoxGeometry(w, h, w), new THREE.MeshLambertMaterial({ map: t }), 0, h / 2, 0); break; }
+    case 'coqueiro': { const tr = add(new THREE.CylinderGeometry(0.12, 0.2, 4, 6), '#8a5a2b', 0, 2, 0); tr.rotation.z = 0.12; for (let k = 0; k < 6; k++) { const f = add(new THREE.ConeGeometry(0.35, 2.2, 4), '#2f9e44', Math.cos(k) * 0.8, 3.9, Math.sin(k) * 0.8); f.rotation.set(Math.sin(k) * 1.3, 0, -Math.cos(k) * 1.3); } break; }
+    case 'guarda': add(new THREE.CylinderGeometry(0.04, 0.04, 2.2), '#ddd', 0, 1.1, 0); add(new THREE.ConeGeometry(1.2, 0.6, 10), ['#ff5a5f', '#ffb400', '#5b7cfa'][(s * 3) | 0], 0, 2.2, 0); break;
+    case 'mar': add(new THREE.BoxGeometry(30, 0.2, 40), new THREE.MeshLambertMaterial({ color: '#2a9fe0' }), 0, 0.05, 0); break;
+    case 'ilha': add(new THREE.SphereGeometry(5, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#e8d090', 0, 0, 0); add(new THREE.BoxGeometry(30, 0.2, 40), new THREE.MeshLambertMaterial({ color: '#2a9fe0' }), 0, 0.05, 0); break;
+    case 'pinheiro': case 'pinheiroN': case 'pinheiroG': { const k = tipo === 'pinheiroG' ? 3 : 1; add(new THREE.CylinderGeometry(0.15 * k, 0.2 * k, 0.8 * k), '#6b4226', 0, 0.4 * k, 0); for (let i = 0; i < 3; i++) { add(new THREE.ConeGeometry((1.2 - i * 0.3) * k, 1.4 * k, 7), tipo === 'pinheiroN' && i === 2 ? '#ffffff' : ['#1f7a3a', '#2a8f46', '#196b30'][i], 0, (1.2 + i * 0.8) * k, 0); } break; }
+    case 'cogumelo': add(new THREE.CylinderGeometry(0.15, 0.2, 0.6), '#fff', 0, 0.3, 0); add(new THREE.SphereGeometry(0.5, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2), '#e74c3c', 0, 0.55, 0); break;
+    case 'morro': add(new THREE.SphereGeometry(18, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), '#3e8f5a', 0, -2, 0); break;
+    case 'boneco': add(new THREE.SphereGeometry(0.55, 12, 8), '#ffffff', 0, 0.55, 0); add(new THREE.SphereGeometry(0.38, 12, 8), '#ffffff', 0, 1.35, 0); add(new THREE.ConeGeometry(0.07, 0.4, 6), '#ff7f27', 0.38, 1.35, 0).rotation.z = -Math.PI / 2; break;
+    case 'montanha': { const h = 25 + s * 20; add(new THREE.ConeGeometry(h * 0.8, h, 6), '#7d93b8', 0, h / 2, 0); add(new THREE.ConeGeometry(h * 0.27, h / 3, 6), '#ffffff', 0, h - h / 6 + 0.1, 0); break; }
+    case 'piramide': { const h = 14 + s * 14; add(new THREE.ConeGeometry(h, h, 4), '#d6a456', 0, h / 2, 0, Math.PI / 4); break; }
+    case 'duna': add(new THREE.SphereGeometry(14, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), '#f0c987', 0, -3, 0); break;
+    case 'cacto': add(new THREE.CylinderGeometry(0.25, 0.3, 2.2, 8), '#3d9a4f', 0, 1.1, 0); add(new THREE.CylinderGeometry(0.15, 0.15, 0.9, 8), '#3d9a4f', 0.45, 1.4, 0); add(new THREE.CylinderGeometry(0.15, 0.15, 0.8, 8), '#3d9a4f', -0.45, 1.2, 0); break;
+  }
+  return G;
+}
+// "anéis" de enfeites que se repetem e acompanham a câmera
+const aneis = [
+  { n: 36, passo: 9, zMin: LARG_PISTA / 2 + 2.5, zMax: LARG_PISTA / 2 + 9, campo: 'perto', slots: [] },
+  { n: 22, passo: 30, zMin: 45, zMax: 90, campo: 'longe', slots: [] },
+];
+let temaIdx = 0;
+const tema = () => TEMAS[temaIdx % TEMAS.length];
+function aplicarTema() {
   const T = tema();
-  const g = ctx.createLinearGradient(0, 0, 0, HOR); g.addColorStop(0, T.ceu[0]); g.addColorStop(1, T.ceu[1]);
-  ctx.fillStyle = g; ctx.fillRect(0, 0, W, HOR + 10);
-  // sol
-  ctx.fillStyle = 'rgba(255,244,180,.35)'; ctx.beginPath(); ctx.arc(420, 140, 62 + Math.sin(tempo * 2) * 4, 0, 7); ctx.fill();
-  ctx.fillStyle = '#fff3a8'; ctx.beginPath(); ctx.arc(420, 140, 42, 0, 7); ctx.fill();
-  // nuvens
-  ctx.fillStyle = 'rgba(255,255,255,.9)';
-  tiles(scroll * 0.06 + tempo * 8, 230, (x, i) => { const y = 70 + rnd(i, 7) * 190, s = 0.7 + rnd(i, 8) * 0.6; ctx.beginPath(); ctx.arc(x, y, 22 * s, 0, 7); ctx.arc(x + 24 * s, y - 10 * s, 28 * s, 0, 7); ctx.arc(x + 52 * s, y, 22 * s, 0, 7); ctx.rect(x, y, 52 * s, 22 * s); ctx.fill(); });
-  T.far(scroll * 0.15, tempo);
-  // chão de trás
-  ctx.fillStyle = T.chao; ctx.fillRect(0, HOR, W, PISTA_TOPO - HOR);
-  ctx.fillStyle = 'rgba(0,0,0,.06)'; tiles(scroll * 0.5, 40, (x, i) => { ctx.fillRect(x, HOR + 30 + rnd(i, 2) * 80, 14, 3); });
-  T.mid(scroll * 0.45, tempo);
-  // cerca
-  ctx.fillStyle = 'rgba(255,255,255,.85)'; ctx.fillRect(0, 560, W, 4);
-  tiles(scroll, 34, (x) => ctx.fillRect(x, 546, 4, 26));
-}
-function desenharPista() {
-  const T = tema();
-  ctx.fillStyle = T.pista; ctx.fillRect(0, PISTA_TOPO, W, PISTA_BASE - PISTA_TOPO);
-  ctx.fillStyle = 'rgba(0,0,0,.08)'; ctx.fillRect(0, PISTA_TOPO, W, 10);
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, PISTA_TOPO, W, 3); ctx.fillRect(0, PISTA_BASE - 3, W, 3);
-  ctx.fillStyle = T.linha;
-  for (let i = 0; i < LANES - 1; i++) { const y = laneY(i) + 19; tiles(scroll, 60, (x) => ctx.fillRect(x, y, 34, 2)); }
-  // largada e chegada
-  const marca = (d, xadrez) => {
-    const x = telaX(d); if (x < -40 || x > W + 40) return;
-    if (xadrez) {
-      for (let k = 0; k < 22; k++) for (let j = 0; j < 2; j++) { ctx.fillStyle = (k + j) % 2 ? '#111' : '#fff'; ctx.fillRect(x + j * 8, PISTA_TOPO + k * 15, 8, 15); }
-      ctx.fillStyle = '#eee'; ctx.fillRect(x - 6, 380, 8, 200); ctx.fillRect(x + 14, 380, 8, 200);
-      for (let k = 0; k < 4; k++) for (let j = 0; j < 2; j++) { ctx.fillStyle = (k + j) % 2 ? '#111' : '#fff'; ctx.fillRect(x - 40 + k * 26, 372 + j * 13, 26, 13); }
-    } else { ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fillRect(x, PISTA_TOPO, 5, PISTA_BASE - PISTA_TOPO); }
-  };
-  marca(0, false); marca(L, true);
-}
-function desenharObst(o) {
-  const x = telaX(o.d); if (x < -30 || x > W + 30) return;
-  const lanes = o.lane < 0 ? [0, 1, 2, 3, 4, 5, 6, 7] : [o.lane];
-  for (const l of lanes) {
-    const y = laneY(l);
-    if (o.tp === 'barreira') { ctx.fillStyle = '#fff'; ctx.fillRect(x - 2, y - 22, 4, 22); ctx.fillStyle = '#e63946'; ctx.fillRect(x - 3, y - 24, 6, 8); }
-    else if (o.tp === 'banana') { ctx.save(); ctx.translate(x, y - 5); ctx.rotate(Math.sin(tempo * 3 + l) * 0.2); ctx.fillStyle = '#ffd60a'; ctx.beginPath(); ctx.arc(0, -8, 12, 0.3, Math.PI - 0.3); ctx.arc(0, -14, 13, Math.PI - 0.5, 0.5, true); ctx.fill(); ctx.fillStyle = '#6b4f1d'; ctx.fillRect(-12, -6, 3, 3); ctx.restore(); }
-    else if (o.tp === 'turbo') { ctx.save(); ctx.globalAlpha = 0.6 + Math.sin(tempo * 10) * 0.3; ctx.fillStyle = '#00f5d4'; for (let k = 0; k < 3; k++) { ctx.beginPath(); const xx = x - 14 + k * 11; ctx.moveTo(xx, y - 16); ctx.lineTo(xx + 9, y - 8); ctx.lineTo(xx, y); ctx.lineTo(xx + 4, y - 8); ctx.fill(); } ctx.restore(); }
-  }
-}
-function desenharCorredor(c, modo) {
-  let x = telaX(c.d); const y0 = laneY(c.lane);
-  let fora = 0; if (x < 26) { fora = -1; x = 26; } else if (x > W - 26) { fora = 1; x = W - 26; }
-  const s = 0.86 + c.lane * 0.03;
-  const corrida = c.v > 0;
-  const fq = corrida ? 6 + c.v * 0.9 : 3;
-  const ph = tempo * fq + c.ph;
-  const altPulo = Math.sin(c.pulo * Math.PI) * 38 * s;
-  const quique = corrida ? Math.abs(Math.sin(ph)) * 4 * s : Math.abs(Math.sin(ph)) * 2 * s;
-  const y = y0 - altPulo - quique;
-  if (modo) { // personagens 3D
-    const y3 = y0 - altPulo;
-    if (modo === 'base') {
-      c._g = { c, x, y: y3, s };
-      ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.ellipse(x, y0, 22 * s * (1 - c.pulo * 0.4), 6 * s, 0, 0, 7); ctx.fill();
-      if (c.bst > 2) { ctx.strokeStyle = c.bst > 12 ? 'rgba(255,90,140,.85)' : 'rgba(255,255,255,.75)'; ctx.lineWidth = 2.5; for (let k = 0; k < 3; k++) { const yy = y3 - 25 * s - k * 18 * s, l = Math.min(120, 20 + c.bst * 3); ctx.beginPath(); ctx.moveTo(x - 24 * s - l, yy); ctx.lineTo(x - 22 * s, yy); ctx.stroke(); } }
-      return;
+  scene.background = texCanvas(4, 256, (x, w, h) => { const gr = x.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, T.ceu[0]); gr.addColorStop(1, T.ceu[1]); x.fillStyle = gr; x.fillRect(0, 0, w, h); });
+  scene.fog = new THREE.Fog(new THREE.Color(T.ceu[1]), 70, 260);
+  chaoMat.color.set(T.chao);
+  const old = pistaMat.map; pistaMat.map = texPista(T.pista, T.linha); pistaMat.map.repeat.set(400 / 8, 1); pistaMat.needsUpdate = true; old.dispose();
+  for (const a of aneis) {
+    for (const s of a.slots) { mundo.remove(s.obj); }
+    a.slots = [];
+    for (let i = 0; i < a.n; i++) {
+      const lado = i % 2 ? 1 : -1, tipos = T[a.campo], tp = tipos[(i >> 1) % tipos.length];
+      const obj = prop(tp, rnd(i, temaIdx + 3)); const s = 0.8 + rnd(i, 7) * 0.5; obj.scale.setScalar(tp === 'mar' || tp === 'ilha' ? 1 : s);
+      obj.rotation.y = rnd(i, 9) * 6;
+      const z = lado * lerp(a.zMin, a.zMax, rnd(i, 11));
+      mundo.add(obj); a.slots.push({ obj, i, z, k: null });
     }
-    // rótulo: foto + coroa + nome em cima da cabeça
-    const r = 16 * s, hy = y3 - 112 * s;
-    let topo = hy - r;
-    if (!c.p.npc) {
-      ctx.fillStyle = c.p.cor; ctx.beginPath(); ctx.arc(x, hy, r + 3.5 * s, 0, 7); ctx.fill();
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, hy, r + 1.5 * s, 0, 7); ctx.fill();
-      ctx.drawImage(c.p.av, x - r, hy - r, r * 2, r * 2);
-      ctx.beginPath(); ctx.moveTo(x - 5 * s, hy + r + 2 * s); ctx.lineTo(x + 5 * s, hy + r + 2 * s); ctx.lineTo(x, hy + r + 9 * s); ctx.fillStyle = c.p.cor; ctx.fill();
-    } else { topo = y3 - 100 * s; }
-    if (c.coroa) { ctx.save(); ctx.translate(x, topo - 1); ctx.scale(c.coroa, c.coroa); ctx.fillStyle = '#ffd60a'; ctx.strokeStyle = '#b8860b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-12 * s, 0); ctx.lineTo(-12 * s, -11 * s); ctx.lineTo(-6 * s, -5 * s); ctx.lineTo(0, -14 * s); ctx.lineTo(6 * s, -5 * s); ctx.lineTo(12 * s, -11 * s); ctx.lineTo(12 * s, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); topo -= 14 * s; }
-    const nome = c.p.nome + (vitorias.get(c.p.id) ? ' ★' + vitorias.get(c.p.id) : '');
-    ctx.font = 'bold 12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const tw = ctx.measureText(nome).width + 12, ny = topo - 12;
-    ctx.fillStyle = c.fin ? 'rgba(255,190,0,.9)' : 'rgba(0,0,0,.55)'; rr(x - tw / 2, ny - 9, tw, 18, 9); ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.fillText(nome, x, ny + 1);
-    if (fora) { ctx.fillStyle = '#fff'; ctx.beginPath(); const ax = fora < 0 ? 6 : W - 6; ctx.moveTo(ax, y0 - 40); ctx.lineTo(ax + 10 * -fora, y0 - 48); ctx.lineTo(ax + 10 * -fora, y0 - 32); ctx.fill(); }
-    return;
   }
-  // sombra
-  ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.beginPath(); ctx.ellipse(x, y0, 18 * s * (1 - c.pulo * 0.4), 5 * s, 0, 0, 7); ctx.fill();
-  ctx.save(); ctx.translate(x, y);
-  if (c.giro > 0) ctx.rotate(c.giro * Math.PI * 4);
-  else ctx.rotate(Math.min(0.25, c.bst * 0.03));
-  if (c.entra > 0) { ctx.globalAlpha = 1 - c.entra; ctx.scale(1 + c.entra * 0.4, 1 + c.entra * 0.4); }
-  const escuro = 'rgba(0,0,0,.35)';
-  // pernas
-  ctx.lineCap = 'round'; ctx.lineWidth = 6 * s;
-  for (let k = 0; k < 2; k++) {
-    const a = ph + k * Math.PI, fx = Math.sin(a) * 11 * s, fy = -Math.max(0, Math.cos(a)) * 7 * s;
-    ctx.strokeStyle = k ? c.p.cor : '#333'; ctx.globalAlpha *= 1;
-    ctx.beginPath(); ctx.moveTo(0, -20 * s); ctx.lineTo(fx * 0.5, -10 * s + fy * 0.5); ctx.lineTo(fx, fy - 2 * s); ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(fx + 3 * s, fy - 2 * s, 6 * s, 3.5 * s, 0, 0, 7); ctx.fill();
+}
+function atualizarAneis(cx) {
+  for (const a of aneis) {
+    const vol = a.n * a.passo;
+    for (const s of a.slots) {
+      const off = s.i * a.passo;
+      let x = off + vol * Math.floor((cx + vol / 2 - off) / vol);
+      if (x < cx - vol / 2) x += vol;
+      s.obj.position.set(x, 0, s.z);
+      if (a.campo === 'perto') s.obj.visible = !(Math.abs(cam.position.z) > 6 && Math.sign(cam.position.z) === Math.sign(s.z));
+    }
   }
-  // corpo
-  ctx.fillStyle = c.p.cor; ctx.beginPath(); ctx.ellipse(0, -32 * s, 14 * s, 16 * s, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.ellipse(-4 * s, -38 * s, 5 * s, 7 * s, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.font = `bold ${11 * s}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText(String(c.lane + 1), 0, -29 * s);
-  // braços
-  ctx.strokeStyle = c.p.cor; ctx.lineWidth = 5 * s;
-  for (let k = 0; k < 2; k++) { const a = ph + k * Math.PI + Math.PI; ctx.beginPath(); ctx.moveTo(0, -40 * s); ctx.lineTo(Math.sin(a) * 13 * s, -28 * s - Math.cos(a) * 4 * s); ctx.stroke(); }
-  // cabeça = foto
-  const r = 21 * s, hx = 2 * s, hy = -66 * s;
-  ctx.fillStyle = c.p.cor; ctx.beginPath(); ctx.arc(hx, hy, r + 4 * s, 0, 7); ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hx, hy, r + 1.5 * s, 0, 7); ctx.fill();
-  ctx.drawImage(c.p.av, hx - r, hy - r, r * 2, r * 2);
-  if (c.coroa) { ctx.save(); ctx.translate(hx, hy - r - 2 * s); ctx.scale(c.coroa, c.coroa); ctx.fillStyle = '#ffd60a'; ctx.strokeStyle = '#b8860b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-13 * s, 0); ctx.lineTo(-13 * s, -12 * s); ctx.lineTo(-6 * s, -5 * s); ctx.lineTo(0, -15 * s); ctx.lineTo(6 * s, -5 * s); ctx.lineTo(13 * s, -12 * s); ctx.lineTo(13 * s, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); }
-  ctx.restore();
-  // linhas de velocidade
-  if (c.bst > 2) { ctx.strokeStyle = c.bst > 12 ? 'rgba(255,90,140,.85)' : 'rgba(255,255,255,.7)'; ctx.lineWidth = 2; for (let k = 0; k < 3; k++) { const yy = y - 20 * s - k * 14 * s, l = Math.min(110, 16 + c.bst * 3); ctx.beginPath(); ctx.moveTo(x - 22 * s - l, yy); ctx.lineTo(x - 20 * s, yy); ctx.stroke(); } }
-  // nome
-  const nome = c.p.nome + (vitorias.get(c.p.id) ? ' ★' + vitorias.get(c.p.id) : '');
-  ctx.font = `bold ${12}px system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const tw = ctx.measureText(nome).width + 12, ny = y - 98 * s - (c.coroa ? 12 : 0);
-  ctx.fillStyle = c.fin ? 'rgba(255,190,0,.9)' : 'rgba(0,0,0,.55)'; rr(x - tw / 2, ny - 9, tw, 18, 9); ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.fillText(nome, x, ny + 1);
-  if (fora) { ctx.fillStyle = '#fff'; ctx.beginPath(); const ax = fora < 0 ? 6 : W - 6; ctx.moveTo(ax, y0 - 40); ctx.lineTo(ax + 10 * -fora, y0 - 48); ctx.lineTo(ax + 10 * -fora, y0 - 32); ctx.fill(); }
-}
-function desenharTorcida() {
-  if (!torcida.length) return;
-  const mostra = torcida.slice(0, MAX_TORCIDA);
-  ctx.fillStyle = 'rgba(80,50,30,.85)'; rr(8, 500, W - 16, 52, 12); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,.15)'; ctx.fillRect(14, 524, W - 28, 3);
-  const passo = Math.min(34, (W - 40) / mostra.length);
-  mostra.forEach((t, i) => {
-    const x = 28 + i * passo, y = 526 - Math.sin(t.pulo * Math.PI) * 18 - Math.abs(Math.sin(tempo * 4 + i)) * 3;
-    ctx.fillStyle = t.p.cor; ctx.beginPath(); ctx.arc(x, y, 15, 0, 7); ctx.fill();
-    ctx.drawImage(t.p.av, x - 13, y - 13, 26, 26);
-    // bracinhos balançando
-    ctx.strokeStyle = t.p.cor; ctx.lineWidth = 3; ctx.lineCap = 'round';
-    const a = Math.sin(tempo * 8 + i) * 0.5;
-    ctx.beginPath(); ctx.moveTo(x - 12, y + 10); ctx.lineTo(x - 18, y - 6 + a * 6); ctx.moveTo(x + 12, y + 10); ctx.lineTo(x + 18, y - 6 - a * 6); ctx.stroke();
-  });
-  if (torcida.length > MAX_TORCIDA) { ctx.fillStyle = '#fff'; ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'right'; ctx.fillText('+' + (torcida.length - MAX_TORCIDA), W - 16, 516); }
-}
-function desenharFrente() {
-  const T = tema();
-  ctx.fillStyle = T.frente; ctx.fillRect(0, PISTA_BASE, W, H - PISTA_BASE);
-  tiles(scroll * 1.4, 90, (x, i) => { if (rnd(i, 2) < 0.6) { ctx.fillStyle = T.nome === 'Neve' ? '#e3eefc' : T.nome === 'Egito' || T.nome === 'Praia' ? '#d9b26a' : '#2e8b2e'; ctx.beginPath(); const s = 0.8 + rnd(i, 3) * 0.6; ctx.arc(x + 20, H - 8, 22 * s, Math.PI, 0); ctx.arc(x + 44 * s, H - 8, 16 * s, Math.PI, 0); ctx.fill(); } });
-}
-function desenharParts(fundo) {
-  for (const p of parts) {
-    const ehFundo = p.tp === 'passaro' || p.tp === 'neve' || p.tp === 'folha';
-    if (ehFundo !== fundo) continue;
-    const a = Math.min(1, p.vida / p.max * 2); ctx.globalAlpha = a; ctx.fillStyle = p.cor; ctx.strokeStyle = p.cor;
-    if (p.tp === 'coracao') { const s = p.s; ctx.beginPath(); ctx.moveTo(p.x, p.y + s * 0.3); ctx.bezierCurveTo(p.x - s, p.y - s * 0.5, p.x - s * 0.5, p.y - s * 1.1, p.x, p.y - s * 0.45); ctx.bezierCurveTo(p.x + s * 0.5, p.y - s * 1.1, p.x + s, p.y - s * 0.5, p.x, p.y + s * 0.3); ctx.fill(); }
-    else if (p.tp === 'confete' || p.tp === 'folha') { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.r + p.vida * 6); ctx.fillRect(-p.s / 2, -p.s / 4, p.s, p.s / 2); ctx.restore(); }
-    else if (p.tp === 'passaro') { ctx.lineWidth = 2; const b = Math.sin(tempo * 9 + p.y) * p.s * 0.5; ctx.beginPath(); ctx.moveTo(p.x - p.s, p.y - b); ctx.quadraticCurveTo(p.x - p.s / 2, p.y - p.s * 0.3, p.x, p.y); ctx.quadraticCurveTo(p.x + p.s / 2, p.y - p.s * 0.3, p.x + p.s, p.y - b); ctx.stroke(); }
-    else { ctx.beginPath(); ctx.arc(p.x, p.y, p.s * (p.tp === 'po' ? a : 1), 0, 7); ctx.fill(); }
-  }
-  ctx.globalAlpha = 1;
-}
-function desenharAviao() {
-  if (!aviao) return;
-  const x = aviao.x, y = 105 + Math.sin(tempo * 1.5) * 8;
-  // faixa
-  const txt = 'Comente e entre na corrida!';
-  ctx.font = 'bold 17px system-ui,sans-serif'; const tw = ctx.measureText(txt).width + 30;
-  ctx.strokeStyle = '#555'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(x + 40, y); ctx.lineTo(x + 70, y); ctx.stroke();
-  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(x + 70, y - 15);
-  for (let k = 0; k <= tw; k += 10) ctx.lineTo(x + 70 + k, y - 15 + Math.sin(tempo * 6 + k * 0.06) * 3);
-  for (let k = tw; k >= 0; k -= 10) ctx.lineTo(x + 70 + k, y + 15 + Math.sin(tempo * 6 + k * 0.06) * 3);
-  ctx.closePath(); ctx.fill(); ctx.strokeStyle = '#e63946'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = '#e63946'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(txt, x + 85, y + 1);
-  // avião
-  ctx.fillStyle = '#ff9f1c'; ctx.beginPath(); ctx.ellipse(x, y, 40, 11, 0, 0, 7); ctx.fill();
-  ctx.fillStyle = '#e76f51'; ctx.beginPath(); ctx.moveTo(x + 22, y - 2); ctx.lineTo(x + 40, y - 24); ctx.lineTo(x + 40, y); ctx.fill();
-  ctx.fillStyle = '#f4a261'; ctx.fillRect(x - 10, y - 2, 22, 22); ctx.fillStyle = '#8ecae6'; ctx.beginPath(); ctx.arc(x - 18, y - 4, 7, 0, 7); ctx.fill();
-  ctx.fillStyle = 'rgba(80,80,80,.6)'; ctx.fillRect(x - 44, y - 14 + Math.sin(tempo * 60) * 12, 3, 12);
-}
-function desenharHUD() {
-  // barra de progresso com as fotos
-  const x0 = 44, x1 = 482, y = 40;
-  ctx.fillStyle = 'rgba(0,0,0,.35)'; rr(x0 - 14, y - 26, x1 - x0 + 46, 52, 18); ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,.35)'; rr(x0, y - 4, x1 - x0, 8, 4); ctx.fill();
-  const prog = (d) => x0 + clamp(d / L, 0, 1) * (x1 - x0);
-  const lmax = Math.max(0, ...corredores.map(c => c.d));
-  ctx.fillStyle = '#ffd60a'; rr(x0, y - 4, prog(lmax) - x0, 8, 4); ctx.fill();
-  for (let k = 0; k < 3; k++) for (let j = 0; j < 2; j++) { ctx.fillStyle = (k + j) % 2 ? '#111' : '#fff'; ctx.fillRect(x1 + 8 + k * 6, y - 10 + j * 6, 6, 6); }
-  corredores.slice().sort((a, b) => a.d - b.d).forEach(c => { const x = prog(c.d); ctx.fillStyle = c.p.cor; ctx.beginPath(); ctx.arc(x, y, 12, 0, 7); ctx.fill(); ctx.drawImage(c.p.av, x - 10, y - 10, 20, 20); });
-  // rodada e cenário
-  ctx.font = 'bold 13px system-ui,sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
-  const lbl = 'Corrida ' + rodada + ' · ' + tema().nome; const tw = ctx.measureText(lbl).width + 18;
-  ctx.fillStyle = 'rgba(0,0,0,.4)'; rr(30, 72, tw, 22, 11); ctx.fill(); ctx.fillStyle = '#fff'; ctx.fillText(lbl, 39, 84);
-}
-function desenharContagem() {
-  if (fase !== 'contagem') return;
-  const n = Math.ceil(3 - faseT); const txt = faseT < 0.6 ? tema().nome + '!' : n >= 1 ? String(n) : 'JÁ!';
-  const f = faseT % 1, s = 1 + (1 - f) * 0.5;
-  ctx.save(); ctx.translate(W / 2, 290); ctx.scale(s, s);
-  ctx.font = 'bold 84px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.lineWidth = 10; ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.strokeText(txt, 0, 0); ctx.fillStyle = '#fff'; ctx.fillText(txt, 0, 0);
-  ctx.restore();
-}
-function desenharPodio() {
-  if (fase !== 'podio') return;
-  const e = clamp(faseT * 2, 0, 1);
-  ctx.save(); ctx.globalAlpha = e;
-  ctx.fillStyle = 'rgba(0,0,0,.35)'; rr(40, 150, W - 80, 300, 26); ctx.fill();
-  const pos = [[W / 2, 360, 120], [W / 2 - 140, 390, 90], [W / 2 + 140, 405, 75]];
-  const cores = ['#ffd60a', '#d9dde3', '#e09f5a'];
-  podio.forEach((c, i) => {
-    const [x, topo, h] = pos[i]; const pulo = Math.abs(Math.sin(tempo * 5 + i)) * 10;
-    ctx.fillStyle = cores[i]; rr(x - 55, topo, 110, 440 - topo + 0, 8); ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.font = 'bold 34px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(String(i + 1), x, topo + 30);
-    const r = i === 0 ? 46 : 36, cy = topo - r - 8 - pulo;
-    ctx.fillStyle = cores[i]; ctx.beginPath(); ctx.arc(x, cy, r + 5, 0, 7); ctx.fill();
-    ctx.drawImage(c.p.av, x - r, cy - r, r * 2, r * 2);
-    ctx.font = 'bold 14px system-ui'; ctx.fillStyle = '#fff'; ctx.fillText(c.p.nome, x, topo - 2 + (i === 0 ? -r * 2 - 30 : -r * 2 - 24) - pulo);
-  });
-  ctx.restore();
-  if (Math.random() < 0.3) parts.push({ tp: 'confete', x: Math.random() * W, y: 140, vx: (Math.random() - 0.5) * 60, vy: 20, vida: 3, max: 3, cor: CORES[(Math.random() * CORES.length) | 0], s: 7, r: Math.random() * 6 });
-}
-function desenharMomento() {
-  if (!momentos.length) return;
-  const m = momentos[0], t = m.t;
-  const e = t < 0.4 ? t / 0.4 : t > 3.5 ? (4 - t) / 0.5 : 1;
-  const s = 0.6 + 0.4 * Math.sin(Math.min(1, e) * Math.PI / 2) + Math.sin(t * 6) * 0.02;
-  ctx.save(); ctx.globalAlpha = clamp(e, 0, 1); ctx.translate(W / 2, 255); ctx.scale(s, s);
-  // raios girando
-  ctx.save(); ctx.rotate(t * 0.8); ctx.fillStyle = 'rgba(255,214,10,.35)';
-  for (let k = 0; k < 12; k++) { ctx.rotate(Math.PI / 6); ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-18, -170); ctx.lineTo(18, -170); ctx.fill(); }
-  ctx.restore();
-  ctx.fillStyle = '#ffd60a'; ctx.beginPath(); ctx.arc(0, 0, 82, 0, 7); ctx.fill();
-  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(0, 0, 75, 0, 7); ctx.fill();
-  ctx.drawImage(m.p.av, -71, -71, 142, 142);
-  ctx.font = 'bold 30px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  const txt = 'Valeu, ' + m.p.nome + '!';
-  ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.strokeText(txt, 0, 112); ctx.fillStyle = '#fff'; ctx.fillText(txt, 0, 112);
-  ctx.restore();
-}
-function desenharCam() {
-  if (!CAM) return;
-  const x = 430, y = 250, r = 92;
-  ctx.save(); ctx.lineWidth = 8;
-  const g = ctx.createConicGradient ? ctx.createConicGradient(tempo, x, y) : null;
-  if (g) { CORES.forEach((c, i) => g.addColorStop(i / CORES.length, c)); g.addColorStop(1, CORES[0]); ctx.strokeStyle = g; } else ctx.strokeStyle = '#ffd60a';
-  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.stroke(); ctx.restore();
-}
-function desenhar() {
-  desenharCenario();
-  desenharParts(true);
-  desenharAviao();
-  desenharTorcida();
-  desenharPista();
-  obst.forEach(desenharObst);
-  const ordem = corredores.slice().sort((a, b) => a.lane - b.lane);
-  // camada da frente (por cima dos zumbis 3D)
-  ctxFrente.save(); ctxFrente.setTransform(1, 0, 0, 1, 0, 0); ctxFrente.clearRect(0, 0, cv2.width, cv2.height); ctxFrente.restore();
-  if (window.Z3 && Z3.pronto) {
-    ordem.forEach(c => desenharCorredor(c, 'base'));
-    desenharFrente();
-    Z3.desenhar(ordem.map(c => c._g));
-    ctx = ctxFrente;
-    ordem.forEach(c => desenharCorredor(c, 'rotulo'));
-  } else { ordem.forEach(c => desenharCorredor(c)); desenharFrente(); ctx = ctxFrente; }
-  desenharParts(false);
-  desenharHUD();
-  desenharCam();
-  desenharContagem();
-  desenharPodio();
-  desenharMomento();
-  ctx = ctxFundo;
+  const px = Math.round(cx / 8) * 8; pista.position.x = px; chao.position.x = px; pistaMat.map.offset.x = (px / 8) % 1;
 }
 
-window.__fase = () => fase;
-// ================== LOOP ==================
-montarLargada();
-let ant = performance.now();
-function loop(t) {
-  const dt = Math.min(0.05, (t - ant) / 1000); ant = t;
-  atualizar(dt); desenhar();
-  requestAnimationFrame(loop);
-}
-requestAnimationFrame(loop);
-// se a aba ficar em segundo plano, o jogo continua andando
-setInterval(() => { const t = performance.now(); if (t - ant > 300) { const dt = Math.min(0.05, (t - ant) / 1000); ant = t; atualizar(dt); } }, 250);
-</script>
-<script type="importmap">{"imports":{"three":"./c3d/three/three.module.min.js","three/addons/":"./c3d/three/addons/"}}</script>
-<script type="module">
-// ================== PERSONAGENS 3D (zumbis do Casamento, esqueleto Mixamo) ==================
-import * as THREE from 'three';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-const PASTA = './c3d/modelos/';
-const KEYS = ['zumbi_azul', 'goblin', 'tung_tung', 'palhaco', 'noivo_zumbi', 'noiva'];
-const W = 540, H = 960;
+// ---------------- personagens (modelos .glb) ----------------
 const clean = (n) => n.replace(/^mixamorig[:_]?/, '').replace(/_\d+$/, '');
-const T = { tpl: {}, raw: [], animParentQ: null, cache: {} };
-const Z3 = window.Z3 = { pronto: false };
-let renderer, scene, cam, pr = 0;
-const ativos = new Map(), pool = {};
-
+const T3 = { tpl: {}, raw: [], animParentQ: null, cache: {} };
+let pronto3D = false;
 function clipsFor(k) {
-  if (T.cache[k]) return T.cache[k];
-  const tpl = T.tpl[k], out = {};
-  const pre = tpl.parentQ.clone().invert().multiply(T.animParentQ || new THREE.Quaternion());
+  if (T3.cache[k]) return T3.cache[k];
+  const tpl = T3.tpl[k], out = {};
+  const pre = tpl.parentQ.clone().invert().multiply(T3.animParentQ || new THREE.Quaternion());
   const have = new Set(); tpl.scene.traverse((o) => { if (o.isBone) have.add(o.name); });
-  for (const c of T.raw) {
-    if (!['walk', 'idle', 'celebrate', 'samba', 'runningman'].includes(c.name)) continue;
+  for (const c of T3.raw) {
     const tracks = [];
     for (const tr of c.tracks) {
       const dot = tr.name.lastIndexOf('.'), bone = clean(tr.name.slice(0, dot)), prop = tr.name.slice(dot + 1);
@@ -890,104 +292,517 @@ function clipsFor(k) {
         if (bone === 'Hips') { const v = t.values, q = new THREE.Quaternion(); for (let i = 0; i < v.length; i += 4) { q.fromArray(v, i); q.premultiply(pre); q.toArray(v, i); } }
         tracks.push(t);
       } else if (prop === 'position' && bone === 'Hips' && tpl.hips) {
-        const v = tr.values, n = v.length / 3;
-        const ha = tpl.hips.toArray(); let uc = 0; for (let i = 1; i < 3; i++) if (Math.abs(ha[i]) > Math.abs(ha[uc])) uc = i;
-        const v0 = new THREE.Vector3(v[0], v[1], v[2]), ratio = tpl.hips.length() / (v0.length() || 1);
-        const o = new Float32Array(n * 3), d = new THREE.Vector3();
+        const v = tr.values, n = v.length / 3, ha = tpl.hips.toArray(); let uc = 0; for (let i = 1; i < 3; i++) if (Math.abs(ha[i]) > Math.abs(ha[uc])) uc = i;
+        const v0 = new THREE.Vector3(v[0], v[1], v[2]), ratio = tpl.hips.length() / (v0.length() || 1), o = new Float32Array(n * 3), d = new THREE.Vector3();
         for (let i = 0; i < n; i++) { d.set(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]).sub(v0).applyQuaternion(pre).multiplyScalar(ratio); o[i * 3] = tpl.hips.x; o[i * 3 + 1] = tpl.hips.y; o[i * 3 + 2] = tpl.hips.z; o[i * 3 + uc] += d.getComponent(uc); }
         tracks.push(new THREE.VectorKeyframeTrack('Hips.position', tr.times, o));
       }
     }
     out[c.name] = new THREE.AnimationClip(c.name, c.duration, tracks);
   }
-  return (T.cache[k] = out);
+  return (T3.cache[k] = out);
 }
+const pool = {};
+const sombraGeo = new THREE.CircleGeometry(0.38, 16), sombraMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });
 function novoBoneco(k) {
-  if (pool[k] && pool[k].length) return pool[k].pop();
-  const tpl = T.tpl[k];
-  const model = SkeletonUtils.clone(tpl.scene);
-  model.scale.setScalar(tpl.scale);
-  model.position.set(-tpl.cx * tpl.scale, -tpl.minY * tpl.scale, -tpl.cz * tpl.scale);
+  if (pool[k] && pool[k].length) { const b = pool[k].pop(); mundo.add(b.root); mundo.add(b.sombra); return b; }
+  const tpl = T3.tpl[k], model = SkeletonUtils.clone(tpl.scene);
+  model.scale.setScalar(tpl.scale); model.position.set(-tpl.cx * tpl.scale, -tpl.minY * tpl.scale, -tpl.cz * tpl.scale);
   const root = new THREE.Group(); root.add(model);
+  const sombra = new THREE.Mesh(sombraGeo, sombraMat); sombra.rotation.x = -Math.PI / 2;
   const mixer = new THREE.AnimationMixer(model), clips = clipsFor(k), acts = {};
-  const b = { k, root, mixer, cur: null, nome: '',
-    toca(n, ts) {
-      if (!clips[n]) n = 'walk';
-      if (!acts[n]) acts[n] = mixer.clipAction(clips[n]);
-      const a = acts[n];
-      if (b.nome !== n) { if (b.cur) b.cur.fadeOut(0.25); a.reset().fadeIn(b.cur ? 0.25 : 0).play(); a.time = Math.random() * a.getClip().duration; b.cur = a; b.nome = n; }
-      a.timeScale = ts;
-    } };
-  b.toca('idle', 1);
-  return b;
+  const b = { k, root, sombra, mixer, cur: null, nome: '',
+    toca(n, ts) { if (!clips[n]) n = 'walk'; if (!acts[n]) acts[n] = mixer.clipAction(clips[n]); const a = acts[n];
+      if (b.nome !== n) { if (b.cur) b.cur.fadeOut(0.3); a.reset().fadeIn(b.cur ? 0.3 : 0).play(); a.time = Math.random() * a.getClip().duration; b.cur = a; b.nome = n; }
+      a.timeScale = ts; } };
+  b.toca('idle', 1); mundo.add(root); mundo.add(sombra); return b;
 }
-function chave(c) {
-  if (c.p.k3) return c.p.k3;
-  let h = 0; const id = String(c.p.id); for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
-  return KEYS[Math.abs(h) % KEYS.length];
-}
-let ult = performance.now();
-Z3.ajustar = (esc) => {
-  if (!renderer) return;
-  const el = renderer.domElement;
-  el.style.width = W * esc + 'px'; el.style.height = H * esc + 'px';
-  pr = Math.min(1.5, esc * (window.devicePixelRatio || 1)); renderer.setPixelRatio(pr); renderer.setSize(W, H, false);
-  el.style.width = W * esc + 'px'; el.style.height = H * esc + 'px';
-};
-Z3.desenhar = (lista) => {
-  const agora = performance.now(), dt = Math.min(0.05, (agora - ult) / 1000); ult = agora;
-  const vistos = new Set();
-  for (const g of lista) {
-    if (!g) continue;
-    const c = g.c; vistos.add(c);
-    let b = ativos.get(c);
-    if (!b) { b = novoBoneco(chave(c)); ativos.set(c, b); scene.add(b.root); }
-    const sz = 98 * g.s * (1 + (c.entra || 0) * 0.4);
-    b.root.scale.setScalar(sz);
-    b.root.position.set(g.x, -g.y, c.lane * 20);
-    let rotY = Math.PI / 2 - 0.5;
-    if (c.giro > 0) rotY += c.giro * Math.PI * 4;
-    b.root.rotation.set(0, rotY, 0);
-    b.root.rotation.z = c.giro > 0 ? 0 : -Math.min(0.18, (c.bst || 0) * 0.02);
-    const F = window.__fase && window.__fase();
-    if (F === 'contagem') b.toca('idle', 1);
-    else if (F === 'podio' && c.fin === 1) b.toca('celebrate', 1);
-    else b.toca('walk', Math.max(1.1, Math.min(4.5, 0.9 + (c.v || 0) * 0.13)));
-    b.mixer.update(dt);
-  }
-  for (const [c, b] of ativos) if (!vistos.has(c)) { scene.remove(b.root); (pool[b.k] = pool[b.k] || []).push(b); ativos.delete(c); }
-  renderer.render(scene, cam);
-};
+function soltarBoneco(b) { mundo.remove(b.root); mundo.remove(b.sombra); (pool[b.k] = pool[b.k] || []).push(b); }
+function chave(p) { if (p.k3) return p.k3; let h = 0; const id = String(p.id); for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return KEYS[Math.abs(h) % KEYS.length]; }
 
+// ---------------- partículas 3D (rastro do avanço, poeira, confete) ----------------
+const NP = 700, pPos = new Float32Array(NP * 3), pCor = new Float32Array(NP * 3), pVida = new Float32Array(NP), pVel = new Float32Array(NP * 3), pGrav = new Uint8Array(NP);
+const pGeo = new THREE.BufferGeometry(); pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3)); pGeo.setAttribute('color', new THREE.BufferAttribute(pCor, 3));
+const pMat = new THREE.PointsMaterial({ size: 0.16, vertexColors: true, transparent: true, depthWrite: false });
+const pontos = new THREE.Points(pGeo, pMat); pontos.frustumCulled = false; scene.add(pontos);
+let pNext = 0; const _c = new THREE.Color();
+function solta(x, y, z, vx, vy, vz, cor, vida, grav) { const i = pNext; pNext = (pNext + 1) % NP; pPos.set([x, y, z], i * 3); pVel.set([vx, vy, vz], i * 3); _c.set(cor); pCor.set([_c.r, _c.g, _c.b], i * 3); pVida[i] = vida; pGrav[i] = grav ? 1 : 0; }
+function atualizaParticulas(dt) {
+  for (let i = 0; i < NP; i++) {
+    if (pVida[i] <= 0) { pPos[i * 3 + 1] = -50; continue; }
+    pVida[i] -= dt; if (pGrav[i]) pVel[i * 3 + 1] -= 9 * dt;
+    pPos[i * 3] += pVel[i * 3] * dt; pPos[i * 3 + 1] += pVel[i * 3 + 1] * dt; pPos[i * 3 + 2] += pVel[i * 3 + 2] * dt;
+  }
+  pGeo.attributes.position.needsUpdate = true; pGeo.attributes.color.needsUpdate = true;
+}
+
+// ---------------- obstáculos 3D ----------------
+const obstGrupo = new THREE.Group(); mundo.add(obstGrupo);
+const matBanana = LAMB('#ffd60a'), matTurbo = new THREE.MeshBasicMaterial({ color: '#00f5d4', transparent: true, opacity: 0.8 });
+function criaObst(o) {
+  const G = new THREE.Group();
+  if (o.tp === 'barreira') {
+    const barra = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.12, LARG_PISTA - 0.6), LAMB('#e63946')); barra.position.y = 0.55; G.add(barra);
+    for (let k = 0; k <= RAIAS; k += 2) { const p = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.55, 0.08), LAMB('#ffffff')); p.position.set(0, 0.27, raiaZ(k) - LARG_RAIA / 2 + 0.1); G.add(p); }
+  } else if (o.tp === 'banana') { const b = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.08, 6, 10, Math.PI), matBanana); b.rotation.x = -Math.PI / 2; b.position.set(0, 0.08, raiaZ(o.lane)); G.add(b); }
+  else { const t = new THREE.Mesh(new THREE.PlaneGeometry(1.4, LARG_RAIA * 0.8), matTurbo); t.rotation.x = -Math.PI / 2; t.position.set(0, 0.03, raiaZ(o.lane)); G.add(t); }
+  G.position.x = o.d; obstGrupo.add(G); o.obj = G;
+}
+
+// =====================================================================
+//  ESTADO DO JOGO
+// =====================================================================
+let corredores = [], fila = [], obst = [], parts = [], momentos = [];
+const vitorias = new Map(), conhecidos = new Map(), curtidasPessoa = new Map();
+let fase = 'contagem', faseT = 0, rodada = 1, tempo = 0, lugar = 1, primeiroFim = 0, vento = 0, proxObst = 6, podio = [];
+let lider = null, liderDesde = 0, ultFalaLider = 0;
+const NPCS = [['Zumbi Azul', '#5b7cfa', 'zumbi_azul'], ['Goblin', '#3ec300', 'goblin'], ['Tung Tung', '#a0704a', 'tung_tung'], ['Palhaço', '#ff5a5f', 'palhaco'], ['Noivo Zumbi', '#7a6b8a', 'noivo_zumbi']];
+
+function pessoa(id, nome, fotos) {
+  let p = conhecidos.get(id);
+  if (!p) { const cor = CORES[conhecidos.size % CORES.length]; p = { id, nome: limpaNome(nome), cor, av: avatarLetra(limpaNome(nome), cor), temFoto: false }; conhecidos.set(id, p); }
+  if (nome) p.nome = limpaNome(nome);
+  if (!p.temFoto && fotos && fotos.length) { p.temFoto = true; carregarFoto(fotos, (av) => { p.av = av; }); }
+  return p;
+}
+function vagas() { const ocup = new Map(); for (const c of corredores) ocup.set(c.lane, (ocup.get(c.lane) || 0) + 1); return ocup; }
+function raiaLivre() { const o = vagas(); let melhor = 0, min = 1e9; for (let l = 0; l < RAIAS; l++) { const n = o.get(l) || 0; if (n < min) { min = n; melhor = l; } } return melhor; }
+function novoCorredor(p, d) {
+  return { p, lane: raiaLivre(), d, v: 0, av: 0, ph: Math.random() * 7, ritmo: 0.92 + Math.random() * 0.16, pulo: 0, giro: 0, ult: performance.now(), npc: !!p.npc, fin: 0, coroa: 0, entra: 1, fala: null, b: null, zOff: (Math.random() - 0.5) * 0.3 };
+}
+function npc(d) {
+  const usados = new Set(corredores.filter(c => c.npc).map(c => c.p.id));
+  const n = NPCS.find(n => !usados.has('npc:' + n[0])) || NPCS[0], id = 'npc:' + n[0];
+  let p = conhecidos.get(id); if (!p) { p = { id, nome: n[0], cor: n[1], av: avatarLetra(n[0], n[1]), npc: true, k3: n[2] }; conhecidos.set(id, p); }
+  return novoCorredor(p, d);
+}
+function tirar(c) { if (c.b) { soltarBoneco(c.b); c.b = null; } const i = corredores.indexOf(c); if (i >= 0) corredores.splice(i, 1); }
+const pontoEntrada = () => fase === 'contagem' ? -Math.random() * 3 : Math.max(0, camAlvoX - 12 - Math.random() * 6);
+function montarLargada() {
+  const agora = performance.now();
+  corredores.forEach(c => { if (!c.npc && c.av > 0.5) c.p.pend = (c.p.pend || 0) + c.av; });
+  let humanos = corredores.filter(c => !c.npc && agora - c.ult < INATIVO).sort((a, b) => b.ult - a.ult).map(c => ({ p: c.p, ult: c.ult }));
+  while (humanos.length < MAXP && fila.length) { const t = fila.shift(); humanos.push({ p: t.p, ult: t.ult }); }
+  humanos = humanos.slice(0, MAXP);
+  corredores.slice().forEach(tirar); corredores = [];
+  humanos.forEach((h, i) => { const c = novoCorredor(h.p, 0); c.ult = h.ult; c.lane = i % RAIAS; c.d = -Math.floor(i / RAIAS) * 1.6 - Math.random() * 0.3; corredores.push(c); });
+  while (corredores.length < 4) { const c = npc(0); c.d = -Math.floor(corredores.length / RAIAS) * 1.6; corredores.push(c); }
+  corredores.forEach(c => { c.fin = 0; c.av = c.p.pend || 0; c.p.pend = 0; });
+  obst.forEach(o => obstGrupo.remove(o.obj)); obst = []; lugar = 1; primeiroFim = 0; proxObst = 8; podio = [];
+}
+
+// ---------------- eventos da live ----------------
+function entrar(p, ativo) {
+  const agora = performance.now();
+  let c = corredores.find(c => c.p.id === p.id);
+  if (c) { if (ativo) c.ult = agora; return c; }
+  const fi = fila.findIndex(t => t.p.id === p.id);
+  if (fase !== 'podio') {
+    let pode = corredores.length < MAXP;
+    if (!pode) { const b = corredores.find(c => c.npc) || corredores.filter(c => !c.npc && agora - c.ult > INATIVO).sort((a, b) => a.ult - b.ult)[0]; if (b) { tirar(b); pode = true; } }
+    if (pode) {
+      if (fi >= 0) fila.splice(fi, 1);
+      c = novoCorredor(p, pontoEntrada()); if (p.pend) { c.av = p.pend; p.pend = 0; }
+      corredores.push(c); sfx.entra(); if (corredores.length < 30 || Math.random() < 0.3) fala(nomeFala(p.nome) + ' entrou na corrida!');
+      const n = corredores.filter(c => c.npc); if (n.length && corredores.length > 6) tirar(n[0]);
+      return c;
+    }
+  }
+  if (fi >= 0) { if (ativo) fila[fi].ult = agora; } else if (fila.length < 200) fila.push({ p, ult: agora });
+  return null;
+}
+function chegou(id, nome, fotos) { entrar(pessoa(id, nome, fotos), false); }
+function comentario(id, nome, fotos, texto) {
+  const p = pessoa(id, nome, fotos), c = entrar(p, true);
+  const t = String(texto || '').replace(/\s+/g, ' ').trim();
+  if (c && t) c.fala = { txt: t.slice(0, 70), t: 0 };
+}
+function avancar(c, metros, rosa) {
+  c.av += metros;
+  if (rosa) { sfx.rosa(); for (let i = 0; i < 30; i++) solta(c.d, 0.4 + Math.random() * 1.4, raiaZ(c.lane), -2 - Math.random() * 4, Math.random() * 2, (Math.random() - 0.5) * 2, ['#ff2e63', '#ff8fab', '#ffffff', '#ffd60a'][i % 4], 0.9, false); }
+  else { sfx.sprint(); for (let i = 0; i < 14; i++) solta(c.d, 0.2 + Math.random() * 0.8, raiaZ(c.lane), -1 - Math.random() * 3, Math.random() * 1.5, (Math.random() - 0.5) * 1.5, ['#ffffff', '#ffd166'][i % 2], 0.6, false); }
+}
+function curtidasDe(id, nome, fotos, n) {
+  coracoes(n);
+  if (!id) return;
+  const p = pessoa(id, nome, fotos);
+  let tot = (curtidasPessoa.get(id) || 0) + n, sprints = 0;
+  while (tot >= CURTIDAS_SPRINT) { tot -= CURTIDAS_SPRINT; sprints++; }
+  curtidasPessoa.set(id, tot);
+  const c = entrar(p, true);
+  if (sprints) { if (c) avancar(c, AV_TEP * sprints, false); else p.pend = (p.pend || 0) + AV_TEP * sprints; }
+}
+function presente(id, nome, fotos, qtd, diamantes) {
+  const p = pessoa(id, nome, fotos);
+  const rosas = Math.max(1, (qtd || 1) * Math.max(1, diamantes || 1));
+  const c = entrar(p, true);
+  if (c) { c.coroa = c.coroa || 0.01; avancar(c, AV_ROSA * rosas, true); } else p.pend = (p.pend || 0) + AV_ROSA * rosas;
+  if (momentos.length < 6 && !momentos.some(m => m.p === p)) momentos.push({ p, t: 0 });
+}
+function coracoes(n) {
+  vento = Math.min(2, vento + 0.1 * Math.min(n, 15));
+  const k = Math.min(10, 2 + n);
+  for (let i = 0; i < k; i++) parts.push({ tp: 'coracao', x: 470 + Math.random() * 50, y: 930, vx: -20 - Math.random() * 40, vy: -120 - Math.random() * 120, vida: 2.2, max: 2.2, cor: ['#ff4d6d', '#ff8fab', '#ffd166', '#ff5ec4'][i % 4], s: 10 + Math.random() * 8 });
+}
+
+// conexão com o servidor
+let es = null;
+function conectar() {
+  if (DEMO) return;
+  try { if (es) es.close(); } catch (_) {}
+  status('Conectando na live de @' + USR + '...', true);
+  es = new EventSource(BASE + '/events?modo=corrida&usuario=' + encodeURIComponent(USR));
+  es.onmessage = (e) => {
+    let d; try { d = JSON.parse(e.data); } catch (_) { return; }
+    if (d.tipo === 'status') { status(d.msg || d.estado, d.estado !== 'conectado'); return; }
+    const id = String(d.id || d.nome || 'x');
+    if (d.tipo === 'chat') comentario(id, d.nome, d.fotos, d.texto);
+    else if (d.tipo === 'chegou') chegou(id, d.nome, d.fotos);
+    else if (d.tipo === 'curtida') curtidasDe(d.id ? id : '', d.nome, d.fotos, +d.n || 1);
+    else if (d.tipo === 'presente') presente(id, d.nome, d.fotos, +d.qtd || 1, +d.diamantes || 1);
+  };
+  es.onerror = () => status('Sem conexão com o servidor... tentando de novo', true);
+}
+conectar();
+
+// demonstração
+const NOMES = ['Bia', 'Joao_123', 'Carla', 'Pedrinho', 'Ana.luz', 'Marcos', 'Juju', 'Rafa', 'Lucas22', 'Duda', 'Gabi', 'Teteu', 'Lari', 'Nando', 'Vivi', 'Caio', 'Mel', 'Davi', 'Lia', 'Tiago', 'Rose', 'Beto', 'Kaka', 'Nina', 'Leo', 'Sofia', 'Gui', 'Manu', 'Enzo', 'Isa', 'Theo', 'Malu', 'Biel', 'Lulu', 'Fefe', 'Dani', 'Rick', 'Babi', 'Zeca', 'Tata', 'Cadu', 'Dora', 'Fabi', 'Lola', 'Miro', 'Nath', 'Paulo', 'Rui', 'Sara', 'Vini', 'Yara', 'Zoe'];
+const FRASES = ['bora zumbizada!', 'vai goblin!!', 'kkkkkk', 'eu vou ganhar', 'corre corre', 'que isso 😂', 'olha o palhaço', 'tô chegando!', 'boa noite live', 'ninguém me alcança'];
+const fakeId = () => 'demo' + ((Math.random() * NOMES.length) | 0), fakeNome = (id) => NOMES[+id.slice(4)];
+const demoChega = () => { const id = fakeId(); chegou(id, fakeNome(id), null); };
+const demoComenta = () => { const id = fakeId(); comentario(id, fakeNome(id), null, FRASES[(Math.random() * FRASES.length) | 0]); };
+const demoCurte = (n) => { const id = fakeId(); curtidasDe(id, fakeNome(id), null, n); };
+const demoRosa = (q) => { const id = fakeId(); presente(id, fakeNome(id), null, q || 1, 1); };
+if (DEMO) {
+  status(window.Capacitor ? 'DEMONSTRAÇÃO' : 'DEMONSTRAÇÃO — abra com ?u=SEU_USUARIO para ligar na live', true);
+  setInterval(() => { if (Math.random() < 0.8) demoChega(); }, 900);
+  setInterval(() => { if (Math.random() < 0.7) demoComenta(); }, 1600);
+  setInterval(() => demoCurte(5 + (Math.random() * 25 | 0)), 500);
+  setInterval(() => demoRosa(Math.random() < 0.25 ? 3 : 1), 9000);
+}
+if (TESTE) addEventListener('keydown', (e) => {
+  const k = e.key.toLowerCase();
+  if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
+  if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
+});
+window.__corrida = { pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+
+// limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
+setInterval(() => {
+  const agora = performance.now();
+  fila = fila.filter(t => agora - t.ult <= INATIVO);
+  if (fase === 'podio') return;
+  for (const c of corredores.slice()) {
+    if (c.npc || agora - c.ult <= INATIVO) continue;
+    tirar(c);
+    const t = fila.shift();
+    if (t) { const nc = novoCorredor(t.p, pontoEntrada()); nc.ult = t.ult; if (t.p.pend) { nc.av = t.p.pend; t.p.pend = 0; } corredores.push(nc); }
+  }
+  while (corredores.length < 4) corredores.push(npc(pontoEntrada()));
+}, 1000);
+
+// =====================================================================
+//  LÓGICA + CÂMERA
+// =====================================================================
+let camAlvoX = 0, camMeioX = 0, camModo = 'frente', camAng = 0, camCiclo = 0, angS = 0, distS = 9, altS = 3.2;
+const camPos = new THREE.Vector3(10, 4, 0), camOlhar = new THREE.Vector3(0, 1, 0);
+function atualizar(dt) {
+  tempo += dt; faseT += dt; vento = Math.max(0, vento - dt * 0.6);
+  if (fase === 'contagem') {
+    const a = Math.ceil(3 - (faseT - dt)), b = Math.ceil(3 - faseT);
+    if (faseT - dt <= 0.01) fala('Preparar... ' + tema().nome + '!', true);
+    if (a !== b && b >= 1 && b <= 3) sfx.conta(440);
+    if (faseT >= 3.6) { fase = 'corrida'; faseT = 0; camCiclo = 0; sfx.conta(880); }
+  }
+  const correndo = fase === 'corrida';
+  for (const c of corredores) {
+    c.entra = Math.max(0, c.entra - dt * 2); c.pulo = Math.max(0, c.pulo - dt * 1.8); c.giro = Math.max(0, c.giro - dt);
+    c.coroa = c.coroa ? Math.min(1, c.coroa + dt) : 0;
+    if (c.fala) { c.fala.t += dt; if (c.fala.t > 5) c.fala = null; }
+    let v = 0;
+    if (correndo || (fase === 'podio' && !c.fin)) {
+      if (c.fin) v = Math.max(0, Math.min(1.5, (L + 10 - c.d) * 0.5));
+      else {
+        v = V_BASE * c.ritmo * (1 + 0.1 * Math.sin(tempo * 0.6 + c.ph)) + vento * 0.25;
+        if (c.giro > 0) v *= 0.3;
+        if (c.av > 0) { const extra = Math.min(c.av, V_DISPARO * dt); c.av -= extra; v += extra / dt; if (Math.random() < 0.6) solta(c.d - 0.3, 0.3 + Math.random() * 1.2, raiaZ(c.lane) + c.zOff, -3, 0.5, 0, c.coroa ? '#ff5c8a' : '#ffffff', 0.5, false); }
+      }
+      if (fase === 'podio') v = Math.min(v, 2);
+    }
+    c.v = v; c.d += v * dt;
+    if (correndo && !c.fin && c.d >= L) {
+      c.fin = lugar++;
+      if (c.fin === 1) {
+        primeiroFim = tempo; sfx.vitoria();
+        if (!c.npc) vitorias.set(c.p.id, (vitorias.get(c.p.id) || 0) + 1);
+        fala(nomeFala(c.p.nome) + ' venceu a corrida!', true);
+        for (let i = 0; i < 120; i++) solta(L, 1 + Math.random() * 3, (Math.random() - 0.5) * LARG_PISTA, (Math.random() - 0.5) * 4, 3 + Math.random() * 5, (Math.random() - 0.5) * 4, CORES[i % CORES.length], 2.5, true);
+      }
+    }
+    for (const o of obst) {
+      if (o.feito.has(c) || (o.lane >= 0 && o.lane !== c.lane)) continue;
+      if (c.d >= o.d) { o.feito.add(c);
+        if (o.tp === 'barreira') { c.pulo = 1; }
+        else if (o.tp === 'banana') { if (c.av > 0.5) c.pulo = 1; else { c.giro = 1; if (Math.random() < 0.3) sfx.escorrega(); } }
+        else if (o.tp === 'turbo') avancar(c, AV_TEP / 2, false); }
+    }
+  }
+  // foco da câmera: entre o líder e o meio do pelotão
+  const ativos = corredores.filter(c => !c.fin), base = ativos.length ? ativos : corredores;
+  const ds = base.map(c => c.d).sort((a, b) => b - a);
+  const top = ds.length ? ds[0] : 0, meio = ds.length ? ds[Math.floor(ds.length / 2)] : 0;
+  const alvo = fase === 'contagem' ? -2 : fase === 'podio' ? L + 26 : Math.min(L + 4, top * 0.55 + meio * 0.45);
+  camAlvoX += (alvo - camAlvoX) * Math.min(1, dt * (fase === 'podio' ? 3 : 2));
+  const alvoMeio = fase === 'corrida' ? Math.min(L + 4, meio) : alvo;
+  camMeioX += (alvoMeio - camMeioX) * Math.min(1, dt * 2);
+
+  if (correndo) {
+    proxObst -= dt;
+    if (proxObst <= 0 && top < L - 40) {
+      proxObst = 7 + Math.random() * 6; const d0 = top + 18, r = Math.random();
+      if (r < 0.35) { const o = { tp: 'barreira', d: d0, lane: -1, feito: new Set() }; criaObst(o); obst.push(o); }
+      else { const tp = r < 0.7 ? 'banana' : 'turbo'; [...Array(RAIAS).keys()].sort(() => Math.random() - 0.5).slice(0, 4).forEach((l, k) => { const o = { tp, d: d0 + k * 2, lane: l, feito: new Set() }; criaObst(o); obst.push(o); }); }
+    }
+    obst = obst.filter(o => { if (o.d < camAlvoX - 60) { obstGrupo.remove(o.obj); return false; } return true; });
+    const lid = corredores.slice().sort((a, b) => b.d - a.d)[0];
+    if (lid && lid !== lider) { lider = lid; liderDesde = tempo; }
+    if (lider && tempo - liderDesde > 1.5 && tempo - ultFalaLider > 10 && top > 30 && top < L - 20 && lider._anun !== rodada) { ultFalaLider = tempo; lider._anun = rodada; fala(nomeFala(lider.p.nome) + ' está na frente!'); }
+    const fins = corredores.filter(c => c.fin).length;
+    if (primeiroFim && (fins >= Math.min(3, corredores.length) || tempo - primeiroFim > 12)) {
+      fase = 'podio'; faseT = 0;
+      podio = corredores.slice().sort((a, b) => (a.fin || 99) - (b.fin || 99) || b.d - a.d).slice(0, 3);
+      podio.forEach((c, i) => { c.podio = i + 1; c.danca = i === 0 ? DANCAS[(Math.random() * DANCAS.length) | 0] : (i === 1 ? 'clap' : 'celebrate'); });
+    }
+  } else if (fase === 'podio' && faseT > 11) {
+    corredores.forEach(c => { c.podio = 0; });
+    rodada++; temaIdx++; aplicarTema(); fase = 'contagem'; faseT = 0; montarLargada(); camAlvoX = -2;
+  }
+  // momentos (agradecimento)
+  if (momentos.length) { const m = momentos[0]; if (m.t === 0) { fala('Valeu, ' + nomeFala(m.p.nome) + '!', true); sfx.fogos(); } m.t += dt; if (Math.random() < dt * 4) fogos(80 + Math.random() * 380, 90 + Math.random() * 220); if (m.t > 3.5) momentos.shift(); }
+  for (const p of parts) { p.vida -= dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.tp === 'faisca') p.vy += 380 * dt; if (p.tp === 'coracao') p.vx += Math.sin(p.vida * 5) * 8; }
+  parts = parts.filter(p => p.vida > 0); if (parts.length > 400) parts.splice(0, parts.length - 400);
+  atualizaParticulas(dt);
+  processaFala();
+  atualizarCamera(dt);
+}
+function fogos(x, y) { const cor = CORES[(Math.random() * CORES.length) | 0]; for (let i = 0; i < 24; i++) { const a = i / 24 * Math.PI * 2, v = 120 + Math.random() * 60; parts.push({ tp: 'faisca', x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, vida: 1.1, max: 1.1, cor, s: 3 }); } }
+
+// Câmera: de FRENTE (rosto dos zumbis) -> vai para o LADO por uns segundos -> gira 180° por trás -> volta para a frente
+// ângulo 0 = na frente (olhando de volta para eles), 90 = de lado, 180 = por trás
+function atualizarCamera(dt) {
+  let ang, dist, alt, olharY = 1.0;
+  if (fase === 'contagem') { ang = 0; dist = 9; alt = 3.2; camModo = 'frente'; }
+  else if (fase === 'podio') { ang = 0; dist = 11.5; alt = 3.4; olharY = 1.5; camModo = 'podio'; }
+  else {
+    camCiclo += dt; const t = camCiclo % 30;
+    if (t < 15) { ang = 0; camModo = 'frente'; }
+    else if (t < 17.5) { ang = 90 * suave((t - 15) / 2.5); camModo = 'indo para o lado'; }
+    else if (t < 24) { ang = 90; camModo = 'lado'; }
+    else { ang = 90 + 270 * suave((t - 24) / 6); camModo = 'giro'; }
+    const lado = Math.abs(Math.sin(ang * Math.PI / 180));
+    dist = lerp(14, 20, lado); alt = lerp(5.2, 4.6, lado);
+  }
+  // o ângulo é suavizado (e não a posição), assim a câmera faz a curva por fora, sem atravessar os zumbis
+  if (Math.abs(ang - angS) > 300) angS = ang; // fim do giro (360 -> 0)
+  const k = Math.min(1, dt * 4);
+  angS += (ang - angS) * k; distS += (dist - distS) * k; altS += (alt - altS) * k;
+  camAng = angS;
+  const a = angS * Math.PI / 180, lado = Math.abs(Math.sin(a));
+  const fx = fase === 'corrida' ? lerp(camAlvoX, camMeioX, lado) : camAlvoX;
+  camPos.set(fx + Math.cos(a) * distS, altS, Math.sin(a) * distS);
+  camOlhar.lerp(new THREE.Vector3(fx, olharY, 0), Math.min(1, dt * 5));
+  cam.position.copy(camPos); cam.lookAt(camOlhar);
+}
+
+// =====================================================================
+//  DESENHO
+// =====================================================================
+const _v = new THREE.Vector3();
+let quadro = 0;
+function desenhar3D(dt) {
+  quadro++;
+  atualizarAneis(camAlvoX);
+  for (const c of corredores) {
+    if (!c.b) c.b = novoBoneco(chave(c.p));
+    const b = c.b, z = raiaZ(c.lane) + c.zOff;
+    let x = c.d, y = Math.sin(c.pulo * Math.PI) * 0.7, ry = Math.PI / 2, s = ALTURA * (1 + c.entra * 0.4);
+    b.root.visible = true;
+    if (fase === 'podio') {
+      if (c.podio) { const [pz, ph] = POD[c.podio - 1]; x = L + 26; y = ph; b.root.position.set(x, y, pz); b.root.rotation.set(0, Math.PI / 2, 0); b.root.scale.setScalar(ALTURA); b.toca(c.danca, 1); b.mixer.update(dt); b.sombra.visible = false; c._sx = x; c._sy = y; c._sz = pz; continue; }
+      if (faseT > 1.2) { b.root.visible = false; b.sombra.visible = false; continue; }
+    }
+    if (c.giro > 0) ry += c.giro * Math.PI * 4;
+    b.root.position.set(x, y, z); b.root.rotation.set(0, ry, c.av > 0.5 ? -0.15 : 0); b.root.scale.setScalar(s);
+    b.sombra.visible = true; b.sombra.position.set(x, 0.03, z); b.sombra.scale.setScalar(1 - c.pulo * 0.4);
+    if (fase === 'contagem' || c.v < 0.2) b.toca(c.fin === 1 ? 'celebrate' : 'idle', 1);
+    else b.toca('walk', clamp(0.6 + c.v * 0.42, 1, 5));
+    // animação: quem está longe da câmera atualiza menos vezes (mais leve)
+    const longe = Math.abs(x - camAlvoX) > 45;
+    if (!longe || quadro % 3 === 0) b.mixer.update(longe ? dt * 3 : dt);
+    c._sx = x; c._sy = y; c._sz = z;
+  }
+  renderer.render(scene, cam);
+}
+function projeta(x, y, z) { _v.set(x, y, z).project(cam); return { x: (_v.x + 1) / 2 * W, y: (1 - _v.y) / 2 * H, ok: _v.z < 1 && _v.z > -1 }; }
+
+function desenharRotulos() {
+  const lista = [];
+  for (const c of corredores) {
+    if (!c.b || !c.b.root.visible || c._sx === undefined) continue;
+    const dist = cam.position.distanceTo(_v.set(c._sx, c._sy + 1.8, c._sz));
+    const p = projeta(c._sx, c._sy + ALTURA * 1.12, c._sz); if (!p.ok || p.x < -60 || p.x > W + 60 || p.y < -60 || p.y > H + 40) continue;
+    lista.push({ c, p, dist });
+  }
+  lista.sort((a, b) => b.dist - a.dist);
+  const ordemD = corredores.slice().sort((a, b) => b.d - a.d), top5 = new Set(ordemD.slice(0, 5));
+  let baloes = 0;
+  for (const { c, p, dist } of lista) {
+    const k = clamp(13 / dist, 0.45, 1.5);
+    const r = 15 * k; let topo = p.y - r * 2;
+    const hy = p.y - r - 4 * k;
+    if (!c.p.npc) {
+      g.fillStyle = c.p.cor; g.beginPath(); g.arc(p.x, hy, r + 3 * k, 0, 7); g.fill();
+      g.fillStyle = '#fff'; g.beginPath(); g.arc(p.x, hy, r + 1.3 * k, 0, 7); g.fill();
+      g.drawImage(c.p.av, p.x - r, hy - r, r * 2, r * 2);
+      topo = hy - r - 3 * k;
+    } else topo = p.y - 2;
+    if (c.coroa) { const s = k * c.coroa; g.save(); g.translate(p.x, topo); g.scale(s, s); g.fillStyle = '#ffd60a'; g.strokeStyle = '#b8860b'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-12, 0); g.lineTo(-12, -11); g.lineTo(-6, -5); g.lineTo(0, -14); g.lineTo(6, -5); g.lineTo(12, -11); g.lineTo(12, 0); g.closePath(); g.fill(); g.stroke(); g.restore(); topo -= 15 * k; }
+    const mostraNome = k > 0.85 || top5.has(c) || c.fala || c.podio;
+    if (mostraNome) {
+      const med = c.podio ? ['🥇 ', '🥈 ', '🥉 '][c.podio - 1] : '';
+      const nome = med + c.p.nome + (vitorias.get(c.p.id) ? ' ★' + vitorias.get(c.p.id) : '');
+      const fs = clamp(Math.round(12 * k), 9, 16); g.font = `bold ${fs}px system-ui,sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+      const tw = g.measureText(nome).width + 10, ny = topo - fs * 0.7;
+      g.fillStyle = c.fin === 1 || c.podio === 1 ? 'rgba(255,190,0,.92)' : 'rgba(0,0,0,.55)'; rr(p.x - tw / 2, ny - fs * 0.7, tw, fs * 1.4, fs * 0.7); g.fill();
+      g.fillStyle = '#fff'; g.fillText(nome, p.x, ny + 1);
+      topo = ny - fs * 0.8;
+    }
+    if (c.fala && baloes < 8) { baloes++; balao(p.x, topo - 4, c.fala.txt, c.fala.t, k); }
+  }
+}
+function quebra(txt, max) { const ps = txt.split(' '), ls = []; let l = ''; for (const w of ps) { const t = l ? l + ' ' + w : w; if (g.measureText(t).width > max && l) { ls.push(l); l = w; } else l = t; } if (l) ls.push(l); return ls.slice(0, 3); }
+function balao(x, y, txt, t, k) {
+  const a = t < 0.25 ? t / 0.25 : t > 4.6 ? (5 - t) / 0.4 : 1;
+  const fs = clamp(Math.round(13 * Math.max(0.8, k)), 11, 16);
+  g.save(); g.globalAlpha = clamp(a, 0, 1); g.font = `600 ${fs}px system-ui,sans-serif`;
+  const ls = quebra(txt, 160), lw = Math.max(...ls.map(l => g.measureText(l).width)) + 18, lh = ls.length * fs * 1.25 + 12;
+  const bx = clamp(x - lw / 2, 4, W - lw - 4), by = y - lh - 8;
+  g.fillStyle = '#ffffff'; g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = 1.5; rr(bx, by, lw, lh, 12); g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(x - 6, by + lh - 1); g.lineTo(x + 6, by + lh - 1); g.lineTo(x, by + lh + 8); g.closePath(); g.fill();
+  g.fillStyle = '#222'; g.textAlign = 'center'; g.textBaseline = 'top';
+  ls.forEach((l, i) => g.fillText(l, bx + lw / 2, by + 6 + i * fs * 1.25));
+  g.restore();
+}
+function desenharHUD() {
+  const x0 = 44, x1 = 482, y = 40;
+  g.fillStyle = 'rgba(0,0,0,.35)'; rr(x0 - 14, y - 26, x1 - x0 + 46, 52, 18); g.fill();
+  g.fillStyle = 'rgba(255,255,255,.35)'; rr(x0, y - 4, x1 - x0, 8, 4); g.fill();
+  const prog = (d) => x0 + clamp(d / L, 0, 1) * (x1 - x0);
+  const ord = corredores.slice().sort((a, b) => b.d - a.d);
+  g.fillStyle = '#ffd60a'; rr(x0, y - 4, Math.max(8, prog(ord[0] ? ord[0].d : 0) - x0), 8, 4); g.fill();
+  for (let k = 0; k < 3; k++) for (let j = 0; j < 2; j++) { g.fillStyle = (k + j) % 2 ? '#111' : '#fff'; g.fillRect(x1 + 8 + k * 6, y - 10 + j * 6, 6, 6); }
+  ord.slice(0, 8).reverse().forEach(c => { const x = prog(c.d); g.fillStyle = c.p.cor; g.beginPath(); g.arc(x, y, 12, 0, 7); g.fill(); g.drawImage(c.p.av, x - 10, y - 10, 20, 20); });
+  g.font = 'bold 13px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  const extra = fila.length ? ' · +' + fila.length + ' esperando' : '';
+  const lbl = 'Corrida ' + rodada + ' · ' + tema().nome + ' · ' + corredores.filter(c => !c.npc).length + ' correndo' + extra; const tw = g.measureText(lbl).width + 18;
+  g.fillStyle = 'rgba(0,0,0,.4)'; rr(30, 72, tw, 22, 11); g.fill(); g.fillStyle = '#fff'; g.fillText(lbl, 39, 84);
+}
+// legenda no estilo "Desejos dos espectadores": fundo transparente, ícone + ação
+function desenharLegenda() {
+  const x = 14, y0 = 742, lin = 46;
+  const item = (i, icone, txt) => {
+    const y = y0 + i * lin;
+    icone(x + 20, y);
+    g.font = 'bold 17px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+    g.lineWidth = 4; g.strokeStyle = 'rgba(0,0,0,.6)'; g.strokeText(txt, x + 48, y); g.fillStyle = '#fff'; g.fillText(txt, x + 48, y);
+  };
+  item(0, (cx, cy) => { // comentário
+    g.fillStyle = '#ffffff'; g.strokeStyle = 'rgba(0,0,0,.5)'; g.lineWidth = 2; rr(cx - 17, cy - 13, 34, 24, 9); g.fill(); g.stroke();
+    g.beginPath(); g.moveTo(cx - 8, cy + 10); g.lineTo(cx - 12, cy + 18); g.lineTo(cx, cy + 10); g.fill();
+    g.fillStyle = '#333'; for (let k = -1; k <= 1; k++) { g.beginPath(); g.arc(cx + k * 8, cy - 1, 2.6, 0, 7); g.fill(); }
+  }, 'Entrar');
+  item(1, (cx, cy) => { // 50x tep tep
+    const s = 15, pul = 1 + Math.abs(Math.sin(tempo * 4)) * 0.08; g.save(); g.translate(cx, cy); g.scale(pul, pul);
+    g.fillStyle = '#ff2e63'; g.beginPath(); g.moveTo(0, s * 0.55); g.bezierCurveTo(-s * 1.2, -s * 0.3, -s * 0.6, -s * 1.15, 0, -s * 0.45); g.bezierCurveTo(s * 0.6, -s * 1.15, s * 1.2, -s * 0.3, 0, s * 0.55); g.fill(); g.restore();
+    g.font = 'bold 11px system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineWidth = 3; g.strokeStyle = 'rgba(0,0,0,.7)'; g.strokeText('50x', cx, cy - 1); g.fillStyle = '#fff'; g.fillText('50x', cx, cy - 1);
+  }, 'Sprint');
+  item(2, (cx, cy) => { if (imgRosa.complete && imgRosa.naturalWidth) g.drawImage(imgRosa, cx - 19, cy - 19, 38, 38); }, 'Super avanço');
+}
+function desenharContagem() {
+  if (fase !== 'contagem') return;
+  const n = Math.ceil(3 - faseT), txt = faseT < 0.6 ? tema().nome + '!' : n >= 1 ? String(n) : 'JÁ!', f = faseT % 1, s = 1 + (1 - f) * 0.5;
+  g.save(); g.translate(W / 2, 300); g.scale(s, s); g.font = 'bold 84px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.lineWidth = 10; g.strokeStyle = 'rgba(0,0,0,.5)'; g.strokeText(txt, 0, 0); g.fillStyle = '#fff'; g.fillText(txt, 0, 0); g.restore();
+}
+function desenharPodio() {
+  if (fase !== 'podio' || !podio[0]) return;
+  const e = clamp(faseT * 2, 0, 1), c = podio[0];
+  g.save(); g.globalAlpha = e; g.font = 'bold 30px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const txt = '🏆 ' + c.p.nome + ' venceu!'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, W / 2, 150); g.fillStyle = '#ffd60a'; g.fillText(txt, W / 2, 150); g.restore();
+  if (Math.random() < 0.35) parts.push({ tp: 'faisca', x: Math.random() * W, y: 120, vx: (Math.random() - 0.5) * 60, vy: 20, vida: 3, max: 3, cor: CORES[(Math.random() * CORES.length) | 0], s: 4 });
+}
+function desenharMomento() {
+  if (!momentos.length) return;
+  const m = momentos[0], t = m.t, e = t < 0.4 ? t / 0.4 : t > 3 ? (3.5 - t) / 0.5 : 1;
+  const s = 0.6 + 0.4 * Math.sin(Math.min(1, e) * Math.PI / 2);
+  g.save(); g.globalAlpha = clamp(e, 0, 1); g.translate(W / 2, 250); g.scale(s, s);
+  g.save(); g.rotate(t * 0.8); g.fillStyle = 'rgba(255,214,10,.35)'; for (let k = 0; k < 12; k++) { g.rotate(Math.PI / 6); g.beginPath(); g.moveTo(0, 0); g.lineTo(-16, -150); g.lineTo(16, -150); g.fill(); } g.restore();
+  g.fillStyle = '#ffd60a'; g.beginPath(); g.arc(0, 0, 72, 0, 7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 66, 0, 7); g.fill();
+  g.drawImage(m.p.av, -62, -62, 124, 124);
+  g.font = 'bold 28px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; const txt = 'Valeu, ' + m.p.nome + '!';
+  g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, 0, 100); g.fillStyle = '#fff'; g.fillText(txt, 0, 100); g.restore();
+}
+function desenharParts2D() {
+  for (const p of parts) {
+    g.globalAlpha = Math.min(1, p.vida / p.max * 2); g.fillStyle = p.cor;
+    if (p.tp === 'coracao') { const s = p.s; g.beginPath(); g.moveTo(p.x, p.y + s * 0.3); g.bezierCurveTo(p.x - s, p.y - s * 0.5, p.x - s * 0.5, p.y - s * 1.1, p.x, p.y - s * 0.45); g.bezierCurveTo(p.x + s * 0.5, p.y - s * 1.1, p.x + s, p.y - s * 0.5, p.x, p.y + s * 0.3); g.fill(); }
+    else { g.beginPath(); g.arc(p.x, p.y, p.s, 0, 7); g.fill(); }
+  }
+  g.globalAlpha = 1;
+}
+function carregando() {
+  g.fillStyle = '#4fb8ff'; g.fillRect(0, 0, W, H);
+  g.font = 'bold 26px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
+  g.fillText('Chamando os zumbis' + '.'.repeat(1 + ((tempo * 2) | 0) % 3), W / 2, H / 2);
+}
+function desenharUI() {
+  g.clearRect(0, 0, W, H);
+  if (!pronto3D) { carregando(); return; }
+  desenharRotulos(); desenharHUD(); desenharLegenda(); desenharParts2D(); desenharContagem(); desenharPodio(); desenharMomento();
+}
+
+// =====================================================================
+//  CARREGAR E RODAR
+// =====================================================================
 (async () => {
   try {
-    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
-    renderer.setClearColor(0x000000, 0);
-    const el = renderer.domElement; el.style.zIndex = 1; el.style.pointerEvents = 'none';
-    document.body.insertBefore(el, document.getElementById('c2'));
-    Z3.ajustar(Math.min(innerWidth / W, innerHeight / H));
-    scene = new THREE.Scene();
-    cam = new THREE.OrthographicCamera(0, W, 0, -H, 1, 3000); cam.position.z = 1000;
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x556677, 2.4));
-    const sol = new THREE.DirectionalLight(0xffffff, 2.2); sol.position.set(300, 500, 800); scene.add(sol);
-    const L = new GLTFLoader();
-    const anim = await L.loadAsync(PASTA + 'animacoes.glb');
+    const Lo = new GLTFLoader(), PASTA = './c3d/modelos/';
+    const anim = await Lo.loadAsync(PASTA + 'animacoes.glb');
     anim.scene.updateMatrixWorld(true);
-    anim.scene.traverse((o) => { if (o.isBone) { o.name = clean(o.name); if (o.name === 'Hips') T.animParentQ = o.parent.getWorldQuaternion(new THREE.Quaternion()); } });
-    T.raw = anim.animations;
+    anim.scene.traverse((o) => { if (o.isBone) { o.name = clean(o.name); if (o.name === 'Hips') T3.animParentQ = o.parent.getWorldQuaternion(new THREE.Quaternion()); } });
+    T3.raw = anim.animations;
     await Promise.all(KEYS.map(async (k) => {
-      const g = await L.loadAsync(PASTA + k + '.glb'); const sc = g.scene; let hips = null;
+      const gl = await Lo.loadAsync(PASTA + k + '.glb'); const sc = gl.scene; let hips = null;
       sc.traverse((o) => {
         if (o.isBone) { o.name = clean(o.name); if (o.name === 'Hips') hips = o; }
         if (o.isMesh) { o.frustumCulled = false; for (const m of (Array.isArray(o.material) ? o.material : [o.material])) { if (m.name === 'renda') { m.alphaTest = 0.35; m.transparent = false; m.side = THREE.DoubleSide; } if (m.name === 'cetim' || m.name === 'rosa') m.side = THREE.DoubleSide; m.metalness = 0; m.roughness = Math.max(0.55, m.roughness ?? 0.6); } }
       });
       sc.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(sc), h = box.max.y - box.min.y;
-      T.tpl[k] = { scene: sc, scale: 1 / h, minY: box.min.y, cx: (box.min.x + box.max.x) / 2, cz: (box.min.z + box.max.z) / 2, hips: hips ? hips.position.clone() : null, parentQ: hips ? hips.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion() };
+      T3.tpl[k] = { scene: sc, scale: 1 / h, minY: box.min.y, cx: (box.min.x + box.max.x) / 2, cz: (box.min.z + box.max.z) / 2, hips: hips ? hips.position.clone() : null, parentQ: hips ? hips.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion() };
     }));
-    Z3.pronto = true;
-  } catch (e) { console.warn('3D desligado:', e); }
+    aplicarTema(); montarLargada(); pronto3D = true;
+  } catch (e) { console.error(e); status('Não consegui carregar os zumbis 3D: ' + e.message, true); }
 })();
+let ant = performance.now();
+function loop(t) {
+  const dt = Math.min(0.05, (t - ant) / 1000); ant = t;
+  if (pronto3D) { atualizar(dt); desenhar3D(dt); } else tempo += dt;
+  desenharUI();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+setInterval(() => { const t = performance.now(); if (pronto3D && t - ant > 300) { const dt = Math.min(0.05, (t - ant) / 1000); ant = t; atualizar(dt); } }, 250);
 </script>
 </body>
 </html>
