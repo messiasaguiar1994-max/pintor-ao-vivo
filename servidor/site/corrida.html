@@ -248,15 +248,15 @@ function falaAparelho(txt) {
   if (!vozPt) return; try { const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; u.voice = vozPt; u.rate = 1.08; u.pitch = 1.1;
     falando = true; u.onend = u.onerror = () => { falando = false; }; speechSynthesis.speak(u); setTimeout(() => { falando = false; }, 8000); } catch (_) {}
 }
+// Só usa a voz natural do servidor (Antônio). Se ela falhar, o narrador fica calado:
+// nunca usa a voz robótica do computador/celular.
 function processaFala() {
-  if (!VOZ || falando || !falaFila.length) return;
+  if (!VOZ || falando || !falaFila.length || !location.protocol.startsWith('http') && !BASE.startsWith('http')) return;
   const txt = falaFila.shift();
-  if (servidorFalaOk) {
-    falando = true; const au = new Audio(BASE + '/fala?t=' + encodeURIComponent(txt.slice(0, 180)));
-    let ok = false; const fim = () => { if (!ok) { ok = true; falando = false; } };
-    au.onended = fim; au.onerror = () => { ok = true; falando = false; servidorFalaOk = false; falaAparelho(txt); };
-    setTimeout(fim, 9000); const pr = au.play(); if (pr && pr.catch) pr.catch(() => { if (!ok) { ok = true; falando = false; falaAparelho(txt); } });
-  } else falaAparelho(txt);
+  falando = true; const au = new Audio(BASE + '/fala?v=pt-BR-AntonioNeural&t=' + encodeURIComponent(txt.slice(0, 180)));
+  let ok = false; const fim = () => { if (!ok) { ok = true; falando = false; } };
+  au.onended = fim; au.onerror = fim; setTimeout(fim, 9000);
+  const pr = au.play(); if (pr && pr.catch) pr.catch(fim);
 }
 
 // ---------------- músicas escolhidas no app ----------------

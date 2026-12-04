@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { TikTokLiveConnection, WebcastEvent } from 'tiktok-live-connector';
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORTA = process.env.PORT || 3000;
@@ -182,17 +183,35 @@ async function foto(res, u) {
 
 // voz brasileira grátis para o narrador da Corrida
 const falas = new Map();
-async function voz(res, txt) {
+// Voz natural (neural) grátis do "Ler em voz alta" do Microsoft Edge (mesma da Adedonha).
+// Narrador da Corrida: Antônio, um pouco mais rápido e animado. Se falhar, tenta a Francisca e depois o Google.
+const VOZES_OK = ['pt-BR-AntonioNeural', 'pt-BR-FranciscaNeural', 'pt-BR-ThalitaMultilingualNeural'];
+const escXml = (t) => String(t).replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+async function edge(texto, voz, tom, vel) {
+  const tts = new MsEdgeTTS({ connectionTimeoutMs: 8000, synthesisTimeoutMs: 15000 });
+  await tts.setMetadata(voz, OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3);
+  return new Promise((ok, erro) => {
+    const partes = []; const { audioStream } = tts.toStream(escXml(texto), { pitch: tom, rate: vel });
+    audioStream.on('data', (d) => partes.push(d)); audioStream.on('error', erro);
+    audioStream.on('close', () => { try { tts.close(); } catch { /* */ } partes.length ? ok(Buffer.concat(partes)) : erro(new Error('sem áudio')); });
+  });
+}
+async function google(txt) {
+  const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=pt-BR&q=' + encodeURIComponent(txt);
+  const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://translate.google.com/' }, signal: AbortSignal.timeout(6000) });
+  if (!r.ok) throw new Error('google ' + r.status); return Buffer.from(await r.arrayBuffer());
+}
+async function voz(res, txt, v) {
   try {
     txt = String(txt || '').slice(0, 180).trim(); if (!txt) throw 0;
-    let buf = falas.get(txt);
+    const vozEsc = VOZES_OK.includes(v) ? v : 'pt-BR-AntonioNeural';
+    const chave = vozEsc + '|' + txt;
+    let buf = falas.get(chave);
     if (!buf) {
-      const url = 'https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=pt-BR&q=' + encodeURIComponent(txt);
-      const r = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0', Referer: 'https://translate.google.com/' }, signal: AbortSignal.timeout(6000) });
-      if (!r.ok) throw 0;
-      buf = Buffer.from(await r.arrayBuffer());
-      if (falas.size > 200) falas.clear();
-      falas.set(txt, buf);
+      try { buf = await edge(txt, vozEsc, '+4%', '+12%'); }
+      catch (e1) { console.error('[voz] edge:', e1.message); try { buf = await edge(txt, 'pt-BR-FranciscaNeural', '+0%', '+10%'); } catch { buf = await google(txt); } }
+      if (falas.size > 300) falas.clear();
+      falas.set(chave, buf);
     }
     res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'max-age=86400', ...CORS });
     res.end(buf);
@@ -208,7 +227,7 @@ http.createServer((req, res) => {
   if (r === '/corrida' || r === '/corrida.html') return estatico(req, res, '/corrida.html');
   if (r.startsWith('/c3d/')) return estatico(req, res, r);
   if (r === '/avatar') return foto(res, u.searchParams.get('u') || '');
-  if (r === '/fala') return voz(res, u.searchParams.get('t'));
+  if (r === '/fala') return voz(res, u.searchParams.get('t'), u.searchParams.get('v'));
   if (r === '/events') {
     const usuario = (u.searchParams.get('usuario') || '').replace(/^@/, '').trim().replace(/\s+/g, '');
     if (!/^[\w.]{1,40}$/.test(usuario)) { res.writeHead(400, CORS); return res.end(); }
