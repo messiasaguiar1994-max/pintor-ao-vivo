@@ -145,7 +145,7 @@ function conectar(s) {
 
 // ---------- o proprio jogo (para usar como link de overlay no TikTok LIVE Studio / OBS) ----------
 const SITE = path.join(__dirname, 'site');
-const TIPOS = { '.html': 'text/html; charset=utf-8', '.json': 'application/json', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
+const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.glb': 'model/gltf-binary', '.json': 'application/json', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
 function estatico(req, res, rota) {
   let nome; try { nome = decodeURIComponent(rota); } catch { res.writeHead(400); return res.end(); }
   const arq = path.join(SITE, nome);
@@ -206,6 +206,7 @@ http.createServer((req, res) => {
   if (r === '/' || r === '/status') { res.writeHead(200, { 'Content-Type': 'application/json', ...CORS }); return res.end(JSON.stringify({ ok: true, salas: salas.size })); }
   if (r === '/jogo' || r === '/jogo.html' || r.startsWith('/musicas')) return estatico(req, res, r === '/jogo' ? '/jogo.html' : r);
   if (r === '/corrida' || r === '/corrida.html') return estatico(req, res, '/corrida.html');
+  if (r.startsWith('/c3d/')) return estatico(req, res, r);
   if (r === '/avatar') return foto(res, u.searchParams.get('u') || '');
   if (r === '/fala') return voz(res, u.searchParams.get('t'));
   if (r === '/events') {

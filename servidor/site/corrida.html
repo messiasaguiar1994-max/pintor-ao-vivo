@@ -12,7 +12,8 @@ canvas{display:block;position:absolute;left:50%;top:50%;transform:translate(-50%
 </style>
 </head>
 <body>
-<canvas id="c"></canvas>
+<canvas id="c" style="z-index:0"></canvas>
+<canvas id="c2" style="z-index:2;pointer-events:none"></canvas>
 <div id="st"></div>
 <button id="cfg" title="Configurações">⚙</button>
 <script>
@@ -37,14 +38,19 @@ const K = 5;                 // pixels por metro na tela
 const MAX_TORCIDA = 16;
 const INATIVO = 30000;       // sai do jogo quem fica 30 s sem interagir (o TikTok não avisa quem saiu da live)
 
-const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const cv = document.getElementById('c'), cv2 = document.getElementById('c2');
+const ctxFundo = cv.getContext('2d'), ctxFrente = cv2.getContext('2d');
+let ctx = ctxFundo;
 let esc = 1;
 function ajustar() {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   esc = Math.min(innerWidth / W, innerHeight / H);
-  cv.style.width = W * esc + 'px'; cv.style.height = H * esc + 'px';
-  cv.width = Math.round(W * esc * dpr); cv.height = Math.round(H * esc * dpr);
-  ctx.setTransform(esc * dpr, 0, 0, esc * dpr, 0, 0);
+  for (const [c, g] of [[cv, ctxFundo], [cv2, ctxFrente]]) {
+    c.style.width = W * esc + 'px'; c.style.height = H * esc + 'px';
+    c.width = Math.round(W * esc * dpr); c.height = Math.round(H * esc * dpr);
+    g.setTransform(esc * dpr, 0, 0, esc * dpr, 0, 0);
+  }
+  if (window.Z3 && Z3.ajustar) Z3.ajustar(esc);
 }
 addEventListener('resize', ajustar); ajustar();
 
@@ -237,7 +243,7 @@ const vitorias = new Map();
 const conhecidos = new Map(); // id -> {nome, av, cor}
 let fase = 'contagem', faseT = 0, rodada = 1, cam = 0, camV = 0, scroll = 0, tempo = 0;
 let lugar = 1, primeiroFim = 0, lider = null, liderDesde = 0, ultFalaLider = 0, vento = 0, proxObst = 6, aviaoT = 18, aviao = null, podio = [];
-const BICHOS = [['coelho', 'Coelhinho', '#f5f5f5'], ['gato', 'Gatinho', '#f2a65a'], ['urso', 'Ursinho', '#a0704a'], ['coelho', 'Coelha Lili', '#ffc6d9'], ['gato', 'Tigrinho', '#ffb347']];
+const BICHOS = [['urso', 'Zumbi Azul', '#5b7cfa', 'zumbi_azul'], ['gato', 'Goblin', '#3ec300', 'goblin'], ['urso', 'Tung Tung', '#a0704a', 'tung_tung'], ['coelho', 'Palhaço', '#ff5a5f', 'palhaco'], ['gato', 'Noivo Zumbi', '#7a6b8a', 'noivo_zumbi']];
 
 function pessoa(id, nome, fotos) {
   let p = conhecidos.get(id);
@@ -259,7 +265,7 @@ function npc(lane, d) {
   const b = BICHOS.find(b => !usados.has('npc:' + b[1])) || BICHOS[0];
   const id = 'npc:' + b[1];
   let p = conhecidos.get(id);
-  if (!p) { p = { id, nome: b[1], cor: b[2] === '#f5f5f5' ? '#9aa7b8' : b[2], av: avatarBicho(b[0], b[2]), npc: true }; conhecidos.set(id, p); }
+  if (!p) { p = { id, nome: b[1], cor: b[2], av: avatarBicho(b[0], b[2]), npc: true, k3: b[3] }; conhecidos.set(id, p); }
   return novoCorredor(p, lane, d, true);
 }
 function laneLivre() { const ocup = new Set(corredores.map(c => c.lane)); const ordem = [3, 4, 2, 5, 1, 6, 0, 7]; return ordem.find(l => !ocup.has(l)); }
@@ -617,7 +623,7 @@ function desenharObst(o) {
     else if (o.tp === 'turbo') { ctx.save(); ctx.globalAlpha = 0.6 + Math.sin(tempo * 10) * 0.3; ctx.fillStyle = '#00f5d4'; for (let k = 0; k < 3; k++) { ctx.beginPath(); const xx = x - 14 + k * 11; ctx.moveTo(xx, y - 16); ctx.lineTo(xx + 9, y - 8); ctx.lineTo(xx, y); ctx.lineTo(xx + 4, y - 8); ctx.fill(); } ctx.restore(); }
   }
 }
-function desenharCorredor(c) {
+function desenharCorredor(c, modo) {
   let x = telaX(c.d); const y0 = laneY(c.lane);
   let fora = 0; if (x < 26) { fora = -1; x = 26; } else if (x > W - 26) { fora = 1; x = W - 26; }
   const s = 0.86 + c.lane * 0.03;
@@ -627,6 +633,32 @@ function desenharCorredor(c) {
   const altPulo = Math.sin(c.pulo * Math.PI) * 38 * s;
   const quique = corrida ? Math.abs(Math.sin(ph)) * 4 * s : Math.abs(Math.sin(ph)) * 2 * s;
   const y = y0 - altPulo - quique;
+  if (modo) { // personagens 3D
+    const y3 = y0 - altPulo;
+    if (modo === 'base') {
+      c._g = { c, x, y: y3, s };
+      ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.ellipse(x, y0, 22 * s * (1 - c.pulo * 0.4), 6 * s, 0, 0, 7); ctx.fill();
+      if (c.bst > 2) { ctx.strokeStyle = c.bst > 12 ? 'rgba(255,90,140,.85)' : 'rgba(255,255,255,.75)'; ctx.lineWidth = 2.5; for (let k = 0; k < 3; k++) { const yy = y3 - 25 * s - k * 18 * s, l = Math.min(120, 20 + c.bst * 3); ctx.beginPath(); ctx.moveTo(x - 24 * s - l, yy); ctx.lineTo(x - 22 * s, yy); ctx.stroke(); } }
+      return;
+    }
+    // rótulo: foto + coroa + nome em cima da cabeça
+    const r = 16 * s, hy = y3 - 112 * s;
+    let topo = hy - r;
+    if (!c.p.npc) {
+      ctx.fillStyle = c.p.cor; ctx.beginPath(); ctx.arc(x, hy, r + 3.5 * s, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, hy, r + 1.5 * s, 0, 7); ctx.fill();
+      ctx.drawImage(c.p.av, x - r, hy - r, r * 2, r * 2);
+      ctx.beginPath(); ctx.moveTo(x - 5 * s, hy + r + 2 * s); ctx.lineTo(x + 5 * s, hy + r + 2 * s); ctx.lineTo(x, hy + r + 9 * s); ctx.fillStyle = c.p.cor; ctx.fill();
+    } else { topo = y3 - 100 * s; }
+    if (c.coroa) { ctx.save(); ctx.translate(x, topo - 1); ctx.scale(c.coroa, c.coroa); ctx.fillStyle = '#ffd60a'; ctx.strokeStyle = '#b8860b'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(-12 * s, 0); ctx.lineTo(-12 * s, -11 * s); ctx.lineTo(-6 * s, -5 * s); ctx.lineTo(0, -14 * s); ctx.lineTo(6 * s, -5 * s); ctx.lineTo(12 * s, -11 * s); ctx.lineTo(12 * s, 0); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore(); topo -= 14 * s; }
+    const nome = c.p.nome + (vitorias.get(c.p.id) ? ' ★' + vitorias.get(c.p.id) : '');
+    ctx.font = 'bold 12px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const tw = ctx.measureText(nome).width + 12, ny = topo - 12;
+    ctx.fillStyle = c.fin ? 'rgba(255,190,0,.9)' : 'rgba(0,0,0,.55)'; rr(x - tw / 2, ny - 9, tw, 18, 9); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.fillText(nome, x, ny + 1);
+    if (fora) { ctx.fillStyle = '#fff'; ctx.beginPath(); const ax = fora < 0 ? 6 : W - 6; ctx.moveTo(ax, y0 - 40); ctx.lineTo(ax + 10 * -fora, y0 - 48); ctx.lineTo(ax + 10 * -fora, y0 - 32); ctx.fill(); }
+    return;
+  }
   // sombra
   ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.beginPath(); ctx.ellipse(x, y0, 18 * s * (1 - c.pulo * 0.4), 5 * s, 0, 0, 7); ctx.fill();
   ctx.save(); ctx.translate(x, y);
@@ -795,16 +827,26 @@ function desenhar() {
   desenharTorcida();
   desenharPista();
   obst.forEach(desenharObst);
-  corredores.slice().sort((a, b) => a.lane - b.lane).forEach(desenharCorredor);
-  desenharFrente();
+  const ordem = corredores.slice().sort((a, b) => a.lane - b.lane);
+  // camada da frente (por cima dos zumbis 3D)
+  ctxFrente.save(); ctxFrente.setTransform(1, 0, 0, 1, 0, 0); ctxFrente.clearRect(0, 0, cv2.width, cv2.height); ctxFrente.restore();
+  if (window.Z3 && Z3.pronto) {
+    ordem.forEach(c => desenharCorredor(c, 'base'));
+    desenharFrente();
+    Z3.desenhar(ordem.map(c => c._g));
+    ctx = ctxFrente;
+    ordem.forEach(c => desenharCorredor(c, 'rotulo'));
+  } else { ordem.forEach(c => desenharCorredor(c)); desenharFrente(); ctx = ctxFrente; }
   desenharParts(false);
   desenharHUD();
   desenharCam();
   desenharContagem();
   desenharPodio();
   desenharMomento();
+  ctx = ctxFundo;
 }
 
+window.__fase = () => fase;
 // ================== LOOP ==================
 montarLargada();
 let ant = performance.now();
@@ -816,6 +858,136 @@ function loop(t) {
 requestAnimationFrame(loop);
 // se a aba ficar em segundo plano, o jogo continua andando
 setInterval(() => { const t = performance.now(); if (t - ant > 300) { const dt = Math.min(0.05, (t - ant) / 1000); ant = t; atualizar(dt); } }, 250);
+</script>
+<script type="importmap">{"imports":{"three":"./c3d/three/three.module.min.js","three/addons/":"./c3d/three/addons/"}}</script>
+<script type="module">
+// ================== PERSONAGENS 3D (zumbis do Casamento, esqueleto Mixamo) ==================
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+const PASTA = './c3d/modelos/';
+const KEYS = ['zumbi_azul', 'goblin', 'tung_tung', 'palhaco', 'noivo_zumbi', 'noiva'];
+const W = 540, H = 960;
+const clean = (n) => n.replace(/^mixamorig[:_]?/, '').replace(/_\d+$/, '');
+const T = { tpl: {}, raw: [], animParentQ: null, cache: {} };
+const Z3 = window.Z3 = { pronto: false };
+let renderer, scene, cam, pr = 0;
+const ativos = new Map(), pool = {};
+
+function clipsFor(k) {
+  if (T.cache[k]) return T.cache[k];
+  const tpl = T.tpl[k], out = {};
+  const pre = tpl.parentQ.clone().invert().multiply(T.animParentQ || new THREE.Quaternion());
+  const have = new Set(); tpl.scene.traverse((o) => { if (o.isBone) have.add(o.name); });
+  for (const c of T.raw) {
+    if (!['walk', 'idle', 'celebrate', 'samba', 'runningman'].includes(c.name)) continue;
+    const tracks = [];
+    for (const tr of c.tracks) {
+      const dot = tr.name.lastIndexOf('.'), bone = clean(tr.name.slice(0, dot)), prop = tr.name.slice(dot + 1);
+      if (!have.has(bone)) continue;
+      if (prop === 'quaternion') {
+        const t = tr.clone(); t.name = bone + '.quaternion';
+        if (bone === 'Hips') { const v = t.values, q = new THREE.Quaternion(); for (let i = 0; i < v.length; i += 4) { q.fromArray(v, i); q.premultiply(pre); q.toArray(v, i); } }
+        tracks.push(t);
+      } else if (prop === 'position' && bone === 'Hips' && tpl.hips) {
+        const v = tr.values, n = v.length / 3;
+        const ha = tpl.hips.toArray(); let uc = 0; for (let i = 1; i < 3; i++) if (Math.abs(ha[i]) > Math.abs(ha[uc])) uc = i;
+        const v0 = new THREE.Vector3(v[0], v[1], v[2]), ratio = tpl.hips.length() / (v0.length() || 1);
+        const o = new Float32Array(n * 3), d = new THREE.Vector3();
+        for (let i = 0; i < n; i++) { d.set(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]).sub(v0).applyQuaternion(pre).multiplyScalar(ratio); o[i * 3] = tpl.hips.x; o[i * 3 + 1] = tpl.hips.y; o[i * 3 + 2] = tpl.hips.z; o[i * 3 + uc] += d.getComponent(uc); }
+        tracks.push(new THREE.VectorKeyframeTrack('Hips.position', tr.times, o));
+      }
+    }
+    out[c.name] = new THREE.AnimationClip(c.name, c.duration, tracks);
+  }
+  return (T.cache[k] = out);
+}
+function novoBoneco(k) {
+  if (pool[k] && pool[k].length) return pool[k].pop();
+  const tpl = T.tpl[k];
+  const model = SkeletonUtils.clone(tpl.scene);
+  model.scale.setScalar(tpl.scale);
+  model.position.set(-tpl.cx * tpl.scale, -tpl.minY * tpl.scale, -tpl.cz * tpl.scale);
+  const root = new THREE.Group(); root.add(model);
+  const mixer = new THREE.AnimationMixer(model), clips = clipsFor(k), acts = {};
+  const b = { k, root, mixer, cur: null, nome: '',
+    toca(n, ts) {
+      if (!clips[n]) n = 'walk';
+      if (!acts[n]) acts[n] = mixer.clipAction(clips[n]);
+      const a = acts[n];
+      if (b.nome !== n) { if (b.cur) b.cur.fadeOut(0.25); a.reset().fadeIn(b.cur ? 0.25 : 0).play(); a.time = Math.random() * a.getClip().duration; b.cur = a; b.nome = n; }
+      a.timeScale = ts;
+    } };
+  b.toca('idle', 1);
+  return b;
+}
+function chave(c) {
+  if (c.p.k3) return c.p.k3;
+  let h = 0; const id = String(c.p.id); for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
+  return KEYS[Math.abs(h) % KEYS.length];
+}
+let ult = performance.now();
+Z3.ajustar = (esc) => {
+  if (!renderer) return;
+  const el = renderer.domElement;
+  el.style.width = W * esc + 'px'; el.style.height = H * esc + 'px';
+  pr = Math.min(1.5, esc * (window.devicePixelRatio || 1)); renderer.setPixelRatio(pr); renderer.setSize(W, H, false);
+  el.style.width = W * esc + 'px'; el.style.height = H * esc + 'px';
+};
+Z3.desenhar = (lista) => {
+  const agora = performance.now(), dt = Math.min(0.05, (agora - ult) / 1000); ult = agora;
+  const vistos = new Set();
+  for (const g of lista) {
+    if (!g) continue;
+    const c = g.c; vistos.add(c);
+    let b = ativos.get(c);
+    if (!b) { b = novoBoneco(chave(c)); ativos.set(c, b); scene.add(b.root); }
+    const sz = 98 * g.s * (1 + (c.entra || 0) * 0.4);
+    b.root.scale.setScalar(sz);
+    b.root.position.set(g.x, -g.y, c.lane * 20);
+    let rotY = Math.PI / 2 - 0.5;
+    if (c.giro > 0) rotY += c.giro * Math.PI * 4;
+    b.root.rotation.set(0, rotY, 0);
+    b.root.rotation.z = c.giro > 0 ? 0 : -Math.min(0.18, (c.bst || 0) * 0.02);
+    const F = window.__fase && window.__fase();
+    if (F === 'contagem') b.toca('idle', 1);
+    else if (F === 'podio' && c.fin === 1) b.toca('celebrate', 1);
+    else b.toca('walk', Math.max(1.1, Math.min(4.5, 0.9 + (c.v || 0) * 0.13)));
+    b.mixer.update(dt);
+  }
+  for (const [c, b] of ativos) if (!vistos.has(c)) { scene.remove(b.root); (pool[b.k] = pool[b.k] || []).push(b); ativos.delete(c); }
+  renderer.render(scene, cam);
+};
+
+(async () => {
+  try {
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer.setClearColor(0x000000, 0);
+    const el = renderer.domElement; el.style.zIndex = 1; el.style.pointerEvents = 'none';
+    document.body.insertBefore(el, document.getElementById('c2'));
+    Z3.ajustar(Math.min(innerWidth / W, innerHeight / H));
+    scene = new THREE.Scene();
+    cam = new THREE.OrthographicCamera(0, W, 0, -H, 1, 3000); cam.position.z = 1000;
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x556677, 2.4));
+    const sol = new THREE.DirectionalLight(0xffffff, 2.2); sol.position.set(300, 500, 800); scene.add(sol);
+    const L = new GLTFLoader();
+    const anim = await L.loadAsync(PASTA + 'animacoes.glb');
+    anim.scene.updateMatrixWorld(true);
+    anim.scene.traverse((o) => { if (o.isBone) { o.name = clean(o.name); if (o.name === 'Hips') T.animParentQ = o.parent.getWorldQuaternion(new THREE.Quaternion()); } });
+    T.raw = anim.animations;
+    await Promise.all(KEYS.map(async (k) => {
+      const g = await L.loadAsync(PASTA + k + '.glb'); const sc = g.scene; let hips = null;
+      sc.traverse((o) => {
+        if (o.isBone) { o.name = clean(o.name); if (o.name === 'Hips') hips = o; }
+        if (o.isMesh) { o.frustumCulled = false; for (const m of (Array.isArray(o.material) ? o.material : [o.material])) { if (m.name === 'renda') { m.alphaTest = 0.35; m.transparent = false; m.side = THREE.DoubleSide; } if (m.name === 'cetim' || m.name === 'rosa') m.side = THREE.DoubleSide; m.metalness = 0; m.roughness = Math.max(0.55, m.roughness ?? 0.6); } }
+      });
+      sc.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(sc), h = box.max.y - box.min.y;
+      T.tpl[k] = { scene: sc, scale: 1 / h, minY: box.min.y, cx: (box.min.x + box.max.x) / 2, cz: (box.min.z + box.max.z) / 2, hips: hips ? hips.position.clone() : null, parentQ: hips ? hips.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion() };
+    }));
+    Z3.pronto = true;
+  } catch (e) { console.warn('3D desligado:', e); }
+})();
 </script>
 </body>
 </html>

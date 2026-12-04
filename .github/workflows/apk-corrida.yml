@@ -31,6 +31,7 @@ jobs:
           rm -rf www && mkdir www
           cp corrida-app/www/index.html www/index.html
           cp servidor/site/corrida.html www/jogo.html
+          cp -r servidor/site/c3d www/c3d
           sed -i 's/"appId": *"[^"]*"/"appId": "com.corrida.dalive"/; s/"appName": *"[^"]*"/"appName": "Corrida da Live"/' capacitor.config.json
           sed -i 's/applicationId "com.pintor.aovivo"/applicationId "com.corrida.dalive"/' android/app/build.gradle
           cp -r corrida-app/res/. android/app/src/main/res/
