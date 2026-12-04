@@ -54,17 +54,21 @@ const raiaZ = (l) => (l - (RAIAS - 1) / 2) * LARG_RAIA;
 
 // ---------------- tela ----------------
 const ui = document.getElementById('ui'), g = ui.getContext('2d');
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+// MODO LEVE (PC sem placa de vídeo): &leve=1  -> resolução menor, materiais simples, 30 quadros/s,
+// menos enfeites. Se o jogo perceber que está travando, ele mesmo baixa a qualidade (nível 1 e 2).
+const LEVE_URL = Q.get('leve') === '1';
+let nivelLeve = LEVE_URL ? 1 : 0;
+const renderer = new THREE.WebGLRenderer({ antialias: !LEVE_URL, powerPreference: 'high-performance' });
 renderer.domElement.style.zIndex = 1;
 document.body.insertBefore(renderer.domElement, ui);
 let esc = 1;
 function ajustar() {
-  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const dpr = nivelLeve ? 1 : Math.min(2, window.devicePixelRatio || 1);
   esc = Math.min(innerWidth / W, innerHeight / H);
   ui.style.width = W * esc + 'px'; ui.style.height = H * esc + 'px';
   ui.width = Math.round(W * esc * dpr); ui.height = Math.round(H * esc * dpr);
   g.setTransform(esc * dpr, 0, 0, esc * dpr, 0, 0);
-  renderer.setPixelRatio(Math.min(1.4, esc * dpr)); renderer.setSize(W, H, false);
+  renderer.setPixelRatio(nivelLeve === 0 ? Math.min(1.4, esc * dpr) : nivelLeve === 1 ? Math.min(1.0, esc) : Math.min(0.75, esc)); renderer.setSize(W, H, false);
   renderer.domElement.style.width = W * esc + 'px'; renderer.domElement.style.height = H * esc + 'px';
 }
 addEventListener('resize', ajustar); ajustar();
@@ -349,8 +353,8 @@ function prop(tipo, s) {
 }
 // "anéis" de enfeites que se repetem e acompanham a câmera
 const aneis = [
-  { n: 36, passo: 9, zMin: LARG_PISTA / 2 + 2.5, zMax: LARG_PISTA / 2 + 9, campo: 'perto', slots: [] },
-  { n: 22, passo: 30, zMin: 45, zMax: 90, campo: 'longe', slots: [] },
+  { n: LEVE_URL ? 18 : 36, passo: LEVE_URL ? 18 : 9, zMin: LARG_PISTA / 2 + 2.5, zMax: LARG_PISTA / 2 + 9, campo: 'perto', slots: [] },
+  { n: LEVE_URL ? 11 : 22, passo: LEVE_URL ? 60 : 30, zMin: 45, zMax: 90, campo: 'longe', slots: [] },
 ];
 let temaIdx = 0;
 const tema = () => TEMAS[temaIdx % TEMAS.length];
@@ -864,7 +868,8 @@ function desenhar3D(dt) {
     else b.toca('corre', clamp(1.1 + c.v * 0.32, 1.6, 4.5));
     // animação: quem está longe da câmera atualiza menos vezes (mais leve)
     const longe = cam.position.distanceTo(b.root.position) > 45;
-    if (!longe || quadro % 3 === 0) b.mixer.update(longe ? dt * 3 : dt);
+    const passo = nivelLeve ? (longe ? 4 : 2) : (longe ? 3 : 1);
+    if (quadro % passo === (c.ph * 10 | 0) % passo) b.mixer.update(dt * passo);
     c._sx = x; c._sy = y; c._sz = z;
   }
   renderer.render(scene, cam);
@@ -1015,7 +1020,8 @@ function desenharUI() {
       const gl = await Lo.loadAsync(PASTA + k + '.glb'); const sc = gl.scene; let hips = null;
       sc.traverse((o) => {
         if (o.isBone) { o.name = clean(o.name); if (o.name === 'Hips') hips = o; }
-        if (o.isMesh) { o.frustumCulled = false; for (const m of (Array.isArray(o.material) ? o.material : [o.material])) { if (m.name === 'renda') { m.alphaTest = 0.35; m.transparent = false; m.side = THREE.DoubleSide; } if (m.name === 'cetim' || m.name === 'rosa') m.side = THREE.DoubleSide; m.metalness = 0; m.roughness = Math.max(0.55, m.roughness ?? 0.6); } }
+        if (o.isMesh) { o.frustumCulled = false; for (const m of (Array.isArray(o.material) ? o.material : [o.material])) { if (m.name === 'renda') { m.alphaTest = 0.35; m.transparent = false; m.side = THREE.DoubleSide; } if (m.name === 'cetim' || m.name === 'rosa') m.side = THREE.DoubleSide; m.metalness = 0; m.roughness = Math.max(0.55, m.roughness ?? 0.6); }
+          if (LEVE_URL) { const ms = (Array.isArray(o.material) ? o.material : [o.material]).map(m => new THREE.MeshLambertMaterial({ map: m.map, color: m.color, side: m.side, alphaTest: m.alphaTest, transparent: m.transparent, opacity: m.opacity })); o.material = Array.isArray(o.material) ? ms : ms[0]; } }
       });
       sc.updateMatrixWorld(true);
       const box = new THREE.Box3().setFromObject(sc), h = box.max.y - box.min.y;
@@ -1024,12 +1030,16 @@ function desenharUI() {
     aplicarTema(); montarLargada(); pronto3D = true;
   } catch (e) { console.error(e); status('Não consegui carregar os zumbis 3D: ' + e.message, true); }
 })();
-let ant = performance.now();
+let ant = performance.now(), mediaQ = 1 / 60, checaT = 0;
 function loop(t) {
-  const dt = Math.min(0.05, (t - ant) / 1000); ant = t;
+  requestAnimationFrame(loop);
+  if (nivelLeve && t - ant < 31) return; // modo leve: no máximo ~30 quadros por segundo
+  const dtReal = (t - ant) / 1000, dt = Math.min(0.05, dtReal); ant = t;
+  // se estiver travando (menos de ~20 quadros/s por alguns segundos), baixa a qualidade sozinho
+  if (pronto3D) { mediaQ += (dtReal - mediaQ) * 0.05; checaT += dtReal;
+    if (checaT > 5 && mediaQ > 1 / 20 && nivelLeve < 2) { nivelLeve++; checaT = 0; ajustar(); status('Modo leve ' + nivelLeve + ' ativado para não travar'); } }
   if (pronto3D) { const dts = dt * (emCameraLenta() ? 0.3 : 1); atualizar(dts); atualizarCamera(dt); atualizarRaio(dt); atualizarSom(dt); desenhar3D(dts); } else tempo += dt;
   desenharUI();
-  requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
 setInterval(() => { const t = performance.now(); if (pronto3D && t - ant > 300) { const dt = Math.min(0.05, (t - ant) / 1000); ant = t; atualizar(dt); } }, 250);
