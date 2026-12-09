@@ -7,6 +7,7 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { criarPages } from './github-pages.js';
 import { TikTokLiveConnection, WebcastEvent } from 'tiktok-live-connector';
 import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts';
 
@@ -147,8 +148,11 @@ function conectar(s) {
 // ---------- o proprio jogo (para usar como link de overlay no TikTok LIVE Studio / OBS) ----------
 const SITE = path.join(__dirname, 'site');
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.glb': 'model/gltf-binary', '.json': 'application/json', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
+// modelos 3D e músicas saem de graça pelo GitHub Pages (não gastam a franquia da Render)
+const pages = criarPages('servidor/site', SITE, 'c3d/modelos/animacoes.glb');
 function estatico(req, res, rota) {
   let nome; try { nome = decodeURIComponent(rota); } catch { res.writeHead(400); return res.end(); }
+  if (pages.redirecionar(res, nome)) return;
   const arq = path.join(SITE, nome);
   if (!arq.startsWith(SITE + path.sep) || !fs.existsSync(arq) || !fs.statSync(arq).isFile()) { res.writeHead(404, CORS); return res.end(); }
   const tam = fs.statSync(arq).size, tipo = TIPOS[path.extname(arq).toLowerCase()] || 'application/octet-stream';
