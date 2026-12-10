@@ -19,7 +19,7 @@ canvas{display:block;position:absolute;left:50%;top:50%;transform:translate(-50%
 <script type="importmap">{"imports":{"three":"./c3d/three/three.module.min.js","three/addons/":"./c3d/three/addons/"}}</script>
 <script type="module">
 // =====================================================================
-//  CORRIDA MALUCA DA LIVE — 3D (zumbis do Casamento, esqueleto Mixamo)
+//  CORRIDA MALUCA DA LIVE — 3D (turma do Tio Julius, sem a criança)
 //  Endereço: .../corrida?u=SEU_USUARIO   (sem ?u= abre a demonstração)
 //  Opções: &voz=0  &som=0  &teste=1 (teclas E C L R G V)
 //  Regras: entrar na live/comentar = entra na corrida
@@ -48,8 +48,6 @@ const CURTIDAS_SPRINT = 50;
 const RAIAS = 10, LARG_RAIA = 1.05, MAXP = 50;
 const ALTURA = 1.6;
 const INATIVO = 30000;
-const KEYS = ['zumbi_azul', 'goblin', 'tung_tung', 'palhaco', 'noivo_zumbi', 'noiva'];
-const DANCAS = ['samba', 'step', 'booty', 'twist', 'slide', 'soul', 'runningman', 'house', 'charleston', 'chicken'];
 const raiaZ = (l) => (l - (RAIAS - 1) / 2) * LARG_RAIA;
 
 // ---------------- tela ----------------
@@ -234,7 +232,7 @@ function atualizarSom(dt) {
   if (fase === 'corrida') {
     const n = corredores.length; passoT -= dt * Math.min(9, 3 + n * 0.25);
     if (passoT <= 0) { passoT = 1; sfx.passo((Math.random() - 0.5) * 1.5, Math.min(1, 0.4 + n / 40)); }
-    gemidoT -= dt; if (gemidoT <= 0) { gemidoT = 7 + Math.random() * 8; sfx.gemido(); }
+    gemidoT -= dt; if (gemidoT <= 0) { gemidoT = 8 + Math.random() * 8; grito(0.45); } // a galera vibra de vez em quando
   }
 }
 const panDe = (c) => { try { return clamp((projeta(c.d, 1, raiaZ(c.lane)).x / W - 0.5) * 1.6, -1, 1); } catch (_) { return 0; } };
@@ -390,39 +388,16 @@ function atualizarAneis(cx) {
   const px = Math.round(cx / 8) * 8; pista.position.x = px; chao.position.x = px; pistaMat.map.offset.x = (px / 8) % 1;
 }
 
-// ---------------- personagens (modelos .glb) ----------------
-const clean = (n) => n.replace(/^mixamorig[:_]?/, '').replace(/_\d+$/, '');
-const T3 = { tpl: {}, raw: [], animParentQ: null, cache: {} };
+// ---------------- personagens: a turma do Tio Julius (sem a criança) ----------------
+// tio.glb (Tio Julius), patrao.glb (Patrão) e turma.glb (7 adultos; o menino fica de fora)
 let pronto3D = false;
-function clipsFor(k) {
-  if (T3.cache[k]) return T3.cache[k];
-  const tpl = T3.tpl[k], out = {};
-  const pre = tpl.parentQ.clone().invert().multiply(T3.animParentQ || new THREE.Quaternion());
-  const have = new Set(); tpl.scene.traverse((o) => { if (o.isBone) have.add(o.name); });
-  for (const c of T3.raw) {
-    const tracks = [];
-    for (const tr of c.tracks) {
-      const dot = tr.name.lastIndexOf('.'), bone = clean(tr.name.slice(0, dot)), prop = tr.name.slice(dot + 1);
-      if (!have.has(bone)) continue;
-      if (prop === 'quaternion') {
-        const t = tr.clone(); t.name = bone + '.quaternion';
-        if (bone === 'Hips') { const v = t.values, q = new THREE.Quaternion(); for (let i = 0; i < v.length; i += 4) { q.fromArray(v, i); q.premultiply(pre); q.toArray(v, i); } }
-        tracks.push(t);
-      } else if (prop === 'position' && bone === 'Hips' && tpl.hips) {
-        const v = tr.values, n = v.length / 3, ha = tpl.hips.toArray(); let uc = 0; for (let i = 1; i < 3; i++) if (Math.abs(ha[i]) > Math.abs(ha[uc])) uc = i;
-        const v0 = new THREE.Vector3(v[0], v[1], v[2]), ratio = tpl.hips.length() / (v0.length() || 1), o = new Float32Array(n * 3), d = new THREE.Vector3();
-        for (let i = 0; i < n; i++) { d.set(v[i * 3], v[i * 3 + 1], v[i * 3 + 2]).sub(v0).applyQuaternion(pre).multiplyScalar(ratio); o[i * 3] = tpl.hips.x; o[i * 3 + 1] = tpl.hips.y; o[i * 3 + 2] = tpl.hips.z; o[i * 3 + uc] += d.getComponent(uc); }
-        tracks.push(new THREE.VectorKeyframeTrack('Hips.position', tr.times, o));
-      }
-    }
-    out[c.name] = new THREE.AnimationClip(c.name, c.duration, tracks);
-  }
-  if (out.walk) out.corre = corridaDe(out.walk);
-  return (T3.cache[k] = out);
-}
+const KITS = {};
+let KEYS = [];
+const DANCAS_KIT = ['danca1', 'danca2', 'salsa', 'salsa2', 'cancan', 'silly', 'maraschino', 'capoeira', 'cambalhota', 'saltando', 'bravo'];
 // Corrida feita a partir da caminhada: pernas e braços com movimento bem maior,
 // joelhos e cotovelos mais dobrados e o corpo quicando mais (o pacote não tem animação de correr)
-const AMPL = { UpLeg: 2.0, Leg: 2.3, Foot: 1.6, Arm: 2.1, ForeArm: 2.4, Spine: 1.5, Spine1: 1.3, Shoulder: 1.4 };
+const AMPL = [[/(UpLeg|Thigh)/i, 2.0], [/(Leg|Calf)/i, 2.3], [/Foot/i, 1.6], [/(ForeArm|Forearm)/i, 2.4], [/(UpperArm|Arm)/i, 2.1], [/(Shoulder|Clavicle)/i, 1.4], [/Spine/i, 1.4]];
+const fatorOsso = (nome) => { if (/(Hand|Finger|Toe|Head|Neck|Nub|End)/i.test(nome)) return 0; for (const [re, k] of AMPL) if (re.test(nome)) return k; return 0; };
 function ampliaTrack(t, k) {
   const v = t.values, n = v.length / 4, m = new THREE.Quaternion(0, 0, 0, 0), q = new THREE.Quaternion(), ref = new THREE.Quaternion().fromArray(v, 0);
   for (let i = 0; i < n; i++) { q.fromArray(v, i * 4); if (q.dot(ref) < 0) { q.x *= -1; q.y *= -1; q.z *= -1; q.w *= -1; } m.x += q.x; m.y += q.y; m.z += q.z; m.w += q.w; }
@@ -436,9 +411,8 @@ function ampliaTrack(t, k) {
 }
 function corridaDe(walk) {
   const tracks = walk.tracks.map(t => {
-    const c = t.clone(), bone = c.name.split('.')[0], lado = bone.replace(/^(Left|Right)/, '');
-    if (c.name.endsWith('.quaternion') && AMPL[lado]) ampliaTrack(c, AMPL[lado]);
-    if (c.name === 'Hips.position') { const v = c.values, n = v.length / 3; const med = [0, 0, 0]; for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) med[j] += v[i * 3 + j] / n; for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) v[i * 3 + j] = med[j] + (v[i * 3 + j] - med[j]) * 2.4; }
+    const c = t.clone(), bone = c.name.slice(0, c.name.lastIndexOf('.')), k = fatorOsso(bone);
+    if (c.name.endsWith('.quaternion') && k) ampliaTrack(c, k);
     return c;
   });
   return new THREE.AnimationClip('corre', walk.duration, tracks);
@@ -447,19 +421,28 @@ const pool = {};
 const sombraGeo = new THREE.CircleGeometry(0.38, 16), sombraMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });
 function novoBoneco(k) {
   if (pool[k] && pool[k].length) { const b = pool[k].pop(); mundo.add(b.root); mundo.add(b.sombra); return b; }
-  const tpl = T3.tpl[k], model = SkeletonUtils.clone(tpl.scene);
-  model.scale.setScalar(tpl.scale); model.position.set(-tpl.cx * tpl.scale, -tpl.minY * tpl.scale, -tpl.cz * tpl.scale);
-  const root = new THREE.Group(); root.add(model);
+  const kit = KITS[k], model = SkeletonUtils.clone(kit.base);
+  model.position.set(0, 0, 0); model.quaternion.copy(kit.q); model.scale.copy(kit.sc).multiplyScalar(kit.s);
+  const inner = new THREE.Group(); inner.add(model); model.position.copy(kit.off);
+  model.traverse(o => { if (o.isMesh) o.frustumCulled = false; });
+  const root = new THREE.Group(); root.add(inner);
   const sombra = new THREE.Mesh(sombraGeo, sombraMat); sombra.rotation.x = -Math.PI / 2;
-  const mixer = new THREE.AnimationMixer(model), clips = clipsFor(k), acts = {};
+  const mixer = new THREE.AnimationMixer(model), clips = kit.clips, acts = {};
+  const resolve = (n) => {
+    if (clips[n]) return [n, 1];
+    if (n === 'idle') return clips.alongar ? ['alongar', 1] : ['andar', 0.15];
+    if (n.startsWith('danca:')) return [kit.dancas[Math.floor(parseFloat(n.slice(6)) * kit.dancas.length)] || 'andar', 1];
+    if (n === 'celebrate' || n === 'clap') return [kit.dancas[0] || 'andar', 1];
+    return [clips.corre ? 'corre' : 'andar', 1];
+  };
   const b = { k, root, sombra, mixer, cur: null, nome: '',
-    toca(n, ts) { if (!clips[n]) n = 'walk'; if (!acts[n]) acts[n] = mixer.clipAction(clips[n]); const a = acts[n];
+    toca(n0, ts) { const [n, f] = resolve(n0); if (!acts[n]) acts[n] = mixer.clipAction(clips[n]); const a = acts[n];
       if (b.nome !== n) { if (b.cur) b.cur.fadeOut(0.3); a.reset().fadeIn(b.cur ? 0.3 : 0).play(); a.time = Math.random() * a.getClip().duration; b.cur = a; b.nome = n; }
-      a.timeScale = ts; } };
+      a.timeScale = ts * f; } };
   b.toca('idle', 1); mundo.add(root); mundo.add(sombra); return b;
 }
 function soltarBoneco(b) { mundo.remove(b.root); mundo.remove(b.sombra); (pool[b.k] = pool[b.k] || []).push(b); }
-function chave(p) { if (p.k3) return p.k3; let h = 0; const id = String(p.id); for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return KEYS[Math.abs(h) % KEYS.length]; }
+function chave(p) { if (p.k3 && KITS[p.k3]) return p.k3; let h = 0; const id = String(p.id); for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return KEYS[Math.abs(h) % KEYS.length]; }
 
 // ---------------- partículas 3D (rastro do avanço, poeira, confete) ----------------
 const NP = 700, pPos = new Float32Array(NP * 3), pCor = new Float32Array(NP * 3), pVida = new Float32Array(NP), pVel = new Float32Array(NP * 3), pGrav = new Uint8Array(NP);
@@ -497,7 +480,7 @@ let corredores = [], fila = [], obst = [], parts = [], momentos = [];
 const vitorias = new Map(), conhecidos = new Map(), curtidasPessoa = new Map();
 let fase = 'contagem', faseT = 0, rodada = 1, tempo = 0, lugar = 1, primeiroFim = 0, vento = 0, proxObst = 6, podio = [];
 let lider = null, liderDesde = 0, ultFalaLider = 0;
-const NPCS = [['Zumbi Azul', '#5b7cfa', 'zumbi_azul'], ['Goblin', '#3ec300', 'goblin'], ['Tung Tung', '#a0704a', 'tung_tung'], ['Palhaço', '#ff5a5f', 'palhaco'], ['Noivo Zumbi', '#7a6b8a', 'noivo_zumbi']];
+const NPCS = [['Tio Julius', '#5b7cfa', 'tio'], ['Patrão', '#a0704a', 'patrao'], ['Vizinha', '#ff7ac6', 't0'], ['Vizinho', '#3ec300', 't1'], ['Doutor', '#00a8e8', 't2'], ['Policial', '#c86bfa', 't6'], ['Vovó', '#ffb400', 't7']];
 
 function pessoa(id, nome, fotos) {
   let p = conhecidos.get(id);
@@ -610,7 +593,7 @@ conectar();
 
 // demonstração
 const NOMES = ['Bia', 'Joao_123', 'Carla', 'Pedrinho', 'Ana.luz', 'Marcos', 'Juju', 'Rafa', 'Lucas22', 'Duda', 'Gabi', 'Teteu', 'Lari', 'Nando', 'Vivi', 'Caio', 'Mel', 'Davi', 'Lia', 'Tiago', 'Rose', 'Beto', 'Kaka', 'Nina', 'Leo', 'Sofia', 'Gui', 'Manu', 'Enzo', 'Isa', 'Theo', 'Malu', 'Biel', 'Lulu', 'Fefe', 'Dani', 'Rick', 'Babi', 'Zeca', 'Tata', 'Cadu', 'Dora', 'Fabi', 'Lola', 'Miro', 'Nath', 'Paulo', 'Rui', 'Sara', 'Vini', 'Yara', 'Zoe'];
-const FRASES = ['bora zumbizada!', 'vai goblin!!', 'kkkkkk', 'eu vou ganhar', 'corre corre', 'que isso 😂', 'olha o palhaço', 'tô chegando!', 'boa noite live', 'ninguém me alcança'];
+const FRASES = ['bora turma!', 'corre tio Julius!!', 'kkkkkk', 'eu vou ganhar', 'corre corre', 'que isso 😂', 'olha o patrão correndo', 'tô chegando!', 'boa noite live', 'ninguém me alcança'];
 const fakeId = () => 'demo' + ((Math.random() * NOMES.length) | 0), fakeNome = (id) => NOMES[+id.slice(4)];
 const demoChega = () => { const id = fakeId(); chegou(id, fakeNome(id), null); };
 const demoComenta = () => { const id = fakeId(); comentario(id, fakeNome(id), null, FRASES[(Math.random() * FRASES.length) | 0]); };
@@ -629,7 +612,7 @@ if (TESTE) addEventListener('keydown', (e) => {
   if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
   if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
 });
-window.__corrida = { async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+window.__corrida = { mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
 
 // limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
 setInterval(() => {
@@ -716,7 +699,7 @@ function atualizar(dt) {
       fase = 'podio'; faseT = 0;
       podio = corredores.slice().sort((a, b) => (a.fin || 99) - (b.fin || 99) || b.d - a.d).slice(0, 3);
       sfx.fanfarra(1); setTimeout(() => grito(1.4), 300);
-      podio.forEach((c, i) => { c.podio = i + 1; c.danca = i === 0 ? DANCAS[(Math.random() * DANCAS.length) | 0] : (i === 1 ? 'clap' : 'celebrate'); });
+      podio.forEach((c, i) => { c.podio = i + 1; c.danca = i === 0 ? 'danca:' + Math.random() : (i === 1 ? 'clap' : 'celebrate'); });
     }
   } else if (fase === 'podio' && faseT > 11) {
     corredores.forEach(c => { c.podio = 0; });
@@ -975,9 +958,9 @@ function desenharPodio() {
 function desenharMomento() {
   if (!momentos.length) return;
   const m = momentos[0], t = m.t, e = t < 0.4 ? t / 0.4 : t > 3 ? (3.5 - t) / 0.5 : 1;
-  if (destaque && destaque.tipo === 'presente') { // durante o zoom: só a faixa em cima, sem tampar o zumbi
+  if ((destaque && destaque.tipo === 'presente') || fase === 'podio') { // no zoom do presente e no pódio: só a faixa em cima, sem tampar ninguém
     g.save(); g.globalAlpha = clamp(e, 0, 1); g.font = 'bold 30px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const txt = 'Valeu, ' + m.p.nome + '!'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, W / 2, 140); g.fillStyle = '#ffd60a'; g.fillText(txt, W / 2, 140); g.restore(); return;
+    const txt = 'Valeu, ' + m.p.nome + '!'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, W / 2, fase === 'podio' ? 200 : 140); g.fillStyle = '#ffd60a'; g.fillText(txt, W / 2, fase === 'podio' ? 200 : 140); g.restore(); return;
   }
   const s = 0.6 + 0.4 * Math.sin(Math.min(1, e) * Math.PI / 2);
   g.save(); g.globalAlpha = clamp(e, 0, 1); g.translate(W / 2, 250); g.scale(s, s);
@@ -998,7 +981,7 @@ function desenharParts2D() {
 function carregando() {
   g.fillStyle = '#4fb8ff'; g.fillRect(0, 0, W, H);
   g.font = 'bold 26px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
-  g.fillText('Chamando os zumbis' + '.'.repeat(1 + ((tempo * 2) | 0) % 3), W / 2, H / 2);
+  g.fillText('Chamando a turma' + '.'.repeat(1 + ((tempo * 2) | 0) % 3), W / 2, H / 2);
 }
 function desenharUI() {
   g.clearRect(0, 0, W, H);
@@ -1012,23 +995,46 @@ function desenharUI() {
 (async () => {
   try {
     const Lo = new GLTFLoader(), PASTA = './c3d/modelos/';
-    const anim = await Lo.loadAsync(PASTA + 'animacoes.glb');
-    anim.scene.updateMatrixWorld(true);
-    anim.scene.traverse((o) => { if (o.isBone) { o.name = clean(o.name); if (o.name === 'Hips') T3.animParentQ = o.parent.getWorldQuaternion(new THREE.Quaternion()); } });
-    T3.raw = anim.animations;
-    await Promise.all(KEYS.map(async (k) => {
-      const gl = await Lo.loadAsync(PASTA + k + '.glb'); const sc = gl.scene; let hips = null;
-      sc.traverse((o) => {
-        if (o.isBone) { o.name = clean(o.name); if (o.name === 'Hips') hips = o; }
-        if (o.isMesh) { o.frustumCulled = false; for (const m of (Array.isArray(o.material) ? o.material : [o.material])) { if (m.name === 'renda') { m.alphaTest = 0.35; m.transparent = false; m.side = THREE.DoubleSide; } if (m.name === 'cetim' || m.name === 'rosa') m.side = THREE.DoubleSide; m.metalness = 0; m.roughness = Math.max(0.55, m.roughness ?? 0.6); }
-          if (LEVE_URL) { const ms = (Array.isArray(o.material) ? o.material : [o.material]).map(m => new THREE.MeshLambertMaterial({ map: m.map, color: m.color, side: m.side, alphaTest: m.alphaTest, transparent: m.transparent, opacity: m.opacity })); o.material = Array.isArray(o.material) ? ms : ms[0]; } }
-      });
-      sc.updateMatrixWorld(true);
-      const box = new THREE.Box3().setFromObject(sc), h = box.max.y - box.min.y;
-      T3.tpl[k] = { scene: sc, scale: 1 / h, minY: box.min.y, cx: (box.min.x + box.max.x) / 2, cz: (box.min.z + box.max.z) / 2, hips: hips ? hips.position.clone() : null, parentQ: hips ? hips.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion() };
-    }));
+    const ajustaMateriais = (raiz) => raiz.traverse((o) => {
+      if (!o.isMesh) return; o.frustumCulled = false;
+      const lista = (Array.isArray(o.material) ? o.material : [o.material]).map(m => {
+        if (LEVE_URL) return new THREE.MeshLambertMaterial({ map: m.map, color: m.color, side: m.side, alphaTest: m.alphaTest, transparent: m.transparent, opacity: m.opacity });
+        m.metalness = 0; m.roughness = 0.85; return m; });
+      o.material = Array.isArray(o.material) ? lista : lista[0];
+    });
+    // mede altura/centro com a pose de andar e guarda como "kit"
+    const montaKit = (k, base, clipsArr, altRel) => {
+      const clips = {}; for (const c of clipsArr) clips[c.name] = c;
+      if (clips.andar) clips.corre = corridaDe(clips.andar);
+      base.updateMatrixWorld(true);
+      const pos = new THREE.Vector3(), q = new THREE.Quaternion(), sc = new THREE.Vector3(); base.matrixWorld.decompose(pos, q, sc);
+      const tmp = SkeletonUtils.clone(base); tmp.position.set(0, 0, 0); tmp.quaternion.copy(q); tmp.scale.copy(sc);
+      const g = new THREE.Group(); g.add(tmp);
+      const mx = new THREE.AnimationMixer(tmp); if (clips.andar) { mx.clipAction(clips.andar).play(); mx.update(0.01); }
+      g.updateMatrixWorld(true); let box = new THREE.Box3().setFromObject(g, true);
+      const s = altRel / (box.max.y - box.min.y);
+      tmp.scale.multiplyScalar(s); g.updateMatrixWorld(true); box = new THREE.Box3().setFromObject(g, true);
+      const off = new THREE.Vector3(-(box.min.x + box.max.x) / 2, -box.min.y, -(box.min.z + box.max.z) / 2);
+      KITS[k] = { base, clips, q, sc, s, off, dancas: DANCAS_KIT.filter(n => clips[n]) };
+    };
+    const limpaNomeClip = (c) => { const x = c.clone(); x.name = c.name.split('.')[0]; return x; };
+    const [tio, patrao, turma] = await Promise.all(['tio', 'patrao', 'turma'].map(n => Lo.loadAsync(PASTA + n + '.glb')));
+    [tio, patrao, turma].forEach(gl => ajustaMateriais(gl.scene));
+    montaKit('tio', tio.scene, tio.animations.map(limpaNomeClip), 1.0);
+    montaKit('patrao', patrao.scene, patrao.animations.map(limpaNomeClip), 1.0);
+    // turma: 8 esqueletos no mesmo arquivo; o de índice 4 é o menino (fica de fora)
+    const RIGS = ['rig_CharRoot', 'rig_CharRoot003', 'rig_CharRoot004', 'rig_CharRoot001', 'rig_CharRoot006', 'rig_CharRoot002', 'rig_CharRoot007', 'rig_CharRoot005'];
+    const ALT = [1.68, 1.78, 1.8, 1.7, 1.25, 1.82, 1.72, 1.66];
+    turma.scene.updateMatrixWorld(true);
+    RIGS.forEach((nm, k) => {
+      if (ALT[k] < 1.4) return;
+      const rig = turma.scene.getObjectByName(nm); if (!rig) return;
+      const clips = turma.animations.filter(a => a.name.startsWith('c' + k + '_')).map(a => { const c = a.clone(); c.name = a.name.slice(a.name.indexOf('_') + 1); return c; });
+      montaKit('t' + k, rig, clips, ALT[k] / 1.75);
+    });
+    KEYS = Object.keys(KITS);
     aplicarTema(); montarLargada(); pronto3D = true;
-  } catch (e) { console.error(e); status('Não consegui carregar os zumbis 3D: ' + e.message, true); }
+  } catch (e) { console.error(e); status('Não consegui carregar os personagens 3D: ' + e.message, true); }
 })();
 let ant = performance.now(), mediaQ = 1 / 60, checaT = 0;
 function loop(t) {
