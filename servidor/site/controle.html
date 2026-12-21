@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Controle do ADM DA LIVE</title>
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{margin:0;height:100%;background:linear-gradient(#0f4c81,#1b1030);color:#fff;font-family:system-ui,sans-serif;overflow:hidden;touch-action:none}
+#topo{padding:14px 16px 0;text-align:center}
+h1{font-size:20px;margin:0 0 8px}
+#usu{width:100%;max-width:340px;padding:10px 12px;border-radius:12px;border:0;font-size:17px;text-align:center}
+#st{margin:8px 0 0;font-size:14px;opacity:.9;min-height:20px}
+#st b{color:#7CFC9A}
+#area{position:absolute;left:0;right:0;bottom:0;top:150px;display:flex;align-items:center;justify-content:space-around;padding:0 12px 20px}
+#base{width:min(62vw,270px);height:min(62vw,270px);border-radius:50%;background:#ffffff22;border:3px solid #ffffff66;position:relative}
+#base::before{content:'▲';position:absolute;top:6px;left:50%;transform:translateX(-50%);opacity:.6}
+#base::after{content:'◀            ▶';white-space:pre;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);opacity:.5;font-size:18px}
+#pino{width:38%;height:38%;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#ffd60a 45%,#c99700);position:absolute;left:31%;top:31%;box-shadow:0 6px 18px #0008}
+#voa{width:min(26vw,120px);height:min(26vw,120px);border-radius:50%;border:0;font-size:16px;font-weight:800;background:#00c2a8;color:#fff;box-shadow:0 6px 18px #0008}
+#voa.on{background:#ffd60a;color:#222}
+small{display:block;opacity:.75;font-size:12px;margin-top:6px}
+</style>
+</head>
+<body>
+<div id="topo">
+  <h1>👑 Controle do ADM DA LIVE</h1>
+  <input id="usu" placeholder="@usuário da live" autocomplete="off" autocapitalize="off">
+  <div id="st">Digite o @ da conta que está ao vivo</div>
+  <small>Direcional: ▲ corre para a chegada · ◀ ▶ troca de raia · botão: flutuar</small>
+</div>
+<div id="area">
+  <div id="base"><div id="pino"></div></div>
+  <button id="voa">FLUTUAR</button>
+</div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const BASE = location.origin;
+let jx = 0, jz = 0, f = 0, enviando = false, ultEnvio = 0, ultimo = '';
+try { $('usu').value = localStorage.getItem('adm_usuario') || ''; } catch (_) {}
+$('usu').onchange = () => { try { localStorage.setItem('adm_usuario', limpa()); } catch (_) {} teste(); };
+const limpa = () => $('usu').value.replace(/^@/, '').trim().replace(/\s+/g, '');
+async function envia(forcar) {
+  const u = limpa(); if (!u) return;
+  const q = `jx=${jx.toFixed(2)}&jz=${jz.toFixed(2)}&f=${f}`;
+  if (!forcar && q === ultimo && performance.now() - ultEnvio < 400) return;
+  if (enviando) return; enviando = true; ultimo = q; ultEnvio = performance.now();
+  try {
+    const r = await fetch(`${BASE}/adm?usuario=${encodeURIComponent(u)}&${q}`, { cache: 'no-store' });
+    const d = await r.json();
+    $('st').innerHTML = d.jogos ? '<b>● Conectado ao jogo</b>' : '⚠ O jogo dessa conta não está aberto (confira o @ e o link com &adm=1)';
+  } catch (_) { $('st').textContent = '⚠ Sem internet ou servidor dormindo... tentando'; }
+  enviando = false;
+}
+function teste() { envia(true); }
+// envia enquanto estiver mexendo (e um "parar" ao soltar)
+setInterval(() => { if (jx || jz || f) envia(false); }, 110);
+// direcional
+const base = $('base'), pino = $('pino'); let toque = null;
+function move(e) {
+  const r = base.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2, R = r.width / 2;
+  let dx = (e.clientX - cx) / R, dy = (e.clientY - cy) / R; const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
+  pino.style.left = (31 + dx * 31) + '%'; pino.style.top = (31 + dy * 31) + '%';
+  jx = Math.abs(dy) < 0.15 ? 0 : -dy; jz = Math.abs(dx) < 0.15 ? 0 : dx;
+}
+base.addEventListener('pointerdown', (e) => { toque = e.pointerId; base.setPointerCapture(e.pointerId); move(e); envia(true); });
+base.addEventListener('pointermove', (e) => { if (e.pointerId === toque) move(e); });
+const solta = (e) => { if (e.pointerId !== toque) return; toque = null; jx = jz = 0; pino.style.left = pino.style.top = '31%'; envia(true); };
+base.addEventListener('pointerup', solta); base.addEventListener('pointercancel', solta);
+// flutuar (segurar)
+const voa = $('voa');
+voa.addEventListener('pointerdown', (e) => { e.preventDefault(); voa.setPointerCapture(e.pointerId); f = 1; voa.classList.add('on'); envia(true); });
+const para = () => { f = 0; voa.classList.remove('on'); envia(true); };
+voa.addEventListener('pointerup', para); voa.addEventListener('pointercancel', para);
+if (limpa()) teste();
+</script>
+</body>
+</html>

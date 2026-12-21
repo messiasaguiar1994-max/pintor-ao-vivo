@@ -24,6 +24,7 @@ input[type=range]{padding:0;width:100%}
 <input id="usu" placeholder="@seu_usuario" autocomplete="off" autocapitalize="off" spellcheck="false">
 <button id="go">JOGAR</button>
 <label><input type="checkbox" id="voz" checked style="width:auto;margin-right:8px">Narrador falando</label>
+<label><input type="checkbox" id="adm" style="width:auto;margin-right:8px">👑 Eu jogo como ADM DA LIVE (controle na tela)</label>
 <small>Abra a live no TikTok (jogo de celular / tela do celular) e depois toque em JOGAR. Sem usuário, toque em DEMONSTRAÇÃO para ver o jogo funcionando.</small>
 <button id="demo" style="background:#ffffff33;color:#fff;font-size:18px;padding:14px">DEMONSTRAÇÃO</button>
 <div class="box">
@@ -54,7 +55,8 @@ async function testa(){const p=$('st');p.className='pill';p.textContent='acordan
  p.className='pill ruim';p.textContent='servidor fora do ar';return false}
 $('srv').onchange=()=>{g.salvar('servidor',limpaS($('srv').value));testa()};
 $('voz').checked=g.ler('voz','1')==='1';$('voz').onchange=()=>g.salvar('voz',$('voz').checked?'1':'0');
-const extra=()=>($('voz').checked?'':'&voz=0');
+$('adm').checked=g.ler('adm','0')==='1';$('adm').onchange=()=>g.salvar('adm',$('adm').checked?'1':'0');
+const extra=()=>($('voz').checked?'':'&voz=0')+($('adm').checked?'&adm=1':'');
 $('go').onclick=()=>{const u=limpaU($('usu').value);if(!u){alert('Digite o usuário do TikTok da live');return}
  const s=limpaS($('srv').value);g.salvar('usuario',u);g.salvar('servidor',s);
  location.href='jogo.html?u='+encodeURIComponent(u)+'&s='+encodeURIComponent(s)+extra()+'#live'};

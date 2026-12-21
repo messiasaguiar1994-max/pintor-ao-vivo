@@ -149,7 +149,7 @@ function conectar(s) {
 const SITE = path.join(__dirname, 'site');
 const TIPOS = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.glb': 'model/gltf-binary', '.json': 'application/json', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.wav': 'audio/wav' };
 // modelos 3D e músicas saem de graça pelo GitHub Pages (não gastam a franquia da Render)
-const pages = criarPages('servidor/site', SITE, 'c3d/modelos/animacoes.glb');
+const pages = criarPages('servidor/site', SITE, 'c3d/modelos/turma.glb');
 function estatico(req, res, rota) {
   let nome; try { nome = decodeURIComponent(rota); } catch { res.writeHead(400); return res.end(); }
   if (pages.redirecionar(res, nome)) return;
@@ -231,6 +231,17 @@ http.createServer((req, res) => {
   if (r === '/corrida' || r === '/corrida.html') return estatico(req, res, '/corrida.html');
   if (r.startsWith('/c3d/')) return estatico(req, res, r);
   if (r === '/avatar') return foto(res, u.searchParams.get('u') || '');
+  if (r === '/controle' || r === '/controle.html') return estatico(req, res, '/controle.html');
+  // controle remoto do ADM DA LIVE (celular -> jogo aberto no LIVE Studio)
+  if (r === '/adm') {
+    const usuario = (u.searchParams.get('usuario') || '').replace(/^@/, '').trim().replace(/\s+/g, '');
+    const num = (k) => Math.max(-1, Math.min(1, Number(u.searchParams.get(k)) || 0));
+    const s = salas.get(usuario);
+    let jogos = 0;
+    if (s) { for (const c of s.clientes) if (c._corrida) jogos++; s.emitCorrida({ tipo: 'adm', jx: num('jx'), jz: num('jz'), f: num('f') > 0 ? 1 : 0 }); }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS });
+    return res.end(JSON.stringify({ ok: true, jogos }));
+  }
   if (r === '/fala') return voz(res, u.searchParams.get('t'), u.searchParams.get('v'));
   if (r === '/events') {
     const usuario = (u.searchParams.get('usuario') || '').replace(/^@/, '').trim().replace(/\s+/g, '');
