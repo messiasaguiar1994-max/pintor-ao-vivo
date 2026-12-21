@@ -690,32 +690,46 @@ function moverAdm(c, dt, correndo) {
 addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if (ADM && (k === 'e' || k === 'shift') && !e.repeat) sprintAdm(); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' '].includes(k)) { teclas.add(k); if (ADM) e.preventDefault(); } });
 addEventListener('keyup', (e) => teclas.delete(e.key.toLowerCase()));
 addEventListener('blur', () => teclas.clear());
-// controle na tela (app no celular, ou &toque=1): direcional + botão de flutuar
+// controle na tela (app no celular, ou &toque=1):
+//  - encoste o dedo em QUALQUER lugar da tela: o direcional aparece embaixo do dedo
+//  - botões SPRINT e FLUTUAR no canto direito (dá para usar junto com o direcional, um dedo em cada)
+//  - nada de selecionar texto nem menu de "copiar" ao segurar
 if (ADM && (window.Capacitor || Q.get('toque') === '1')) {
   const css = document.createElement('style');
-  css.textContent = `#jbase{position:fixed;right:18px;bottom:76px;width:132px;height:132px;border-radius:50%;background:#ffffff26;border:2px solid #ffffff70;z-index:6;touch-action:none}
-  #jpino{position:absolute;left:34px;top:34px;width:64px;height:64px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#ffd60a 45%,#c99700);box-shadow:0 4px 12px #0007}
-  #jvoa{position:fixed;right:166px;bottom:96px;width:72px;height:72px;border-radius:50%;border:0;background:#00c2a8cc;color:#fff;font:800 12px system-ui;z-index:6;touch-action:none}
-  #jvoa.on{background:#ffd60a;color:#222}
-  #jspr{position:fixed;right:176px;bottom:180px;width:64px;height:64px;border-radius:50%;border:0;background:#ff2e63cc;color:#fff;font:800 11px system-ui;z-index:6;touch-action:none}
-  #jspr:active{background:#ffd60a;color:#222}`;
+  css.textContent = `html,body,*{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important;-webkit-tap-highlight-color:transparent}
+  body{touch-action:none}
+  #jzona{position:fixed;inset:0;z-index:4;touch-action:none}
+  #jbase{position:fixed;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;background:#ffffff22;border:2px solid #ffffff80;z-index:5;display:none;pointer-events:none}
+  #jpino{position:absolute;left:32px;top:32px;width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#ffd60a 45%,#c99700);box-shadow:0 4px 12px #0007}
+  .jbot{position:fixed;right:14px;width:62px;height:62px;border-radius:50%;border:2px solid #fff8;color:#fff;font:800 10px system-ui;z-index:6;touch-action:none;opacity:.85}
+  #jspr{bottom:176px;background:#ff2e63}
+  #jvoa{bottom:100px;background:#00a896}
+  .jbot.on{background:#ffd60a;color:#222}
+  #cfg{z-index:7}`;
   document.head.appendChild(css);
+  addEventListener('contextmenu', (e) => e.preventDefault());
+  addEventListener('selectstart', (e) => e.preventDefault());
+  const zona = document.createElement('div'); zona.id = 'jzona'; document.body.appendChild(zona);
   const base = document.createElement('div'); base.id = 'jbase'; base.innerHTML = '<div id="jpino"></div>'; document.body.appendChild(base);
-  const voa = document.createElement('button'); voa.id = 'jvoa'; voa.textContent = 'FLUTUAR'; document.body.appendChild(voa);
-  const spr = document.createElement('button'); spr.id = 'jspr'; spr.textContent = 'SPRINT'; document.body.appendChild(spr);
-  spr.addEventListener('pointerdown', (e) => { e.preventDefault(); sprintAdm(); });
-  const pino = base.firstChild; let id = null;
-  const mv = (e) => { const R = base.getBoundingClientRect(), cx = R.left + R.width / 2, cy = R.top + R.height / 2, rad = R.width / 2;
-    let dx = (e.clientX - cx) / rad, dy = (e.clientY - cy) / rad; const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
-    pino.style.left = (34 + dx * 34) + 'px'; pino.style.top = (34 + dy * 34) + 'px';
-    toqueAdm.jx = Math.abs(dy) < 0.15 ? 0 : -dy; toqueAdm.jz = Math.abs(dx) < 0.15 ? 0 : dx; };
-  base.addEventListener('pointerdown', (e) => { id = e.pointerId; base.setPointerCapture(id); mv(e); });
-  base.addEventListener('pointermove', (e) => { if (e.pointerId === id) mv(e); });
-  const fim = (e) => { if (e.pointerId !== id) return; id = null; toqueAdm.jx = toqueAdm.jz = 0; pino.style.left = pino.style.top = '34px'; };
-  base.addEventListener('pointerup', fim); base.addEventListener('pointercancel', fim);
-  voa.addEventListener('pointerdown', (e) => { e.preventDefault(); voa.setPointerCapture(e.pointerId); toqueAdm.f = 1; voa.classList.add('on'); });
+  const pino = base.firstChild;
+  const botao = (id, txt) => { const b = document.createElement('button'); b.id = id; b.className = 'jbot'; b.textContent = txt; document.body.appendChild(b); return b; };
+  const spr = botao('jspr', 'SPRINT'), voa = botao('jvoa', 'FLUTUAR');
+  let id = null, cx = 0, cy = 0;
+  const R = 56;
+  zona.addEventListener('pointerdown', (e) => { if (id !== null) return; e.preventDefault(); id = e.pointerId; zona.setPointerCapture(id); cx = e.clientX; cy = e.clientY;
+    base.style.left = cx + 'px'; base.style.top = cy + 'px'; base.style.display = 'block'; pino.style.left = pino.style.top = '32px'; });
+  zona.addEventListener('pointermove', (e) => { if (e.pointerId !== id) return; e.preventDefault();
+    let dx = (e.clientX - cx) / R, dy = (e.clientY - cy) / R; const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
+    pino.style.left = (32 + dx * 32) + 'px'; pino.style.top = (32 + dy * 32) + 'px';
+    toqueAdm.jx = Math.abs(dy) < 0.15 ? 0 : -dy; toqueAdm.jz = Math.abs(dx) < 0.15 ? 0 : dx; });
+  const fim = (e) => { if (e.pointerId !== id) return; id = null; toqueAdm.jx = toqueAdm.jz = 0; base.style.display = 'none'; };
+  zona.addEventListener('pointerup', fim); zona.addEventListener('pointercancel', fim);
+  spr.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); spr.classList.add('on'); sprintAdm(); setTimeout(() => spr.classList.remove('on'), 150); });
+  voa.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); voa.setPointerCapture(e.pointerId); toqueAdm.f = 1; voa.classList.add('on'); });
   const solta = () => { toqueAdm.f = 0; voa.classList.remove('on'); };
   voa.addEventListener('pointerup', solta); voa.addEventListener('pointercancel', solta);
+  // o toque também acorda o som/música (o jogo usa esses eventos)
+  zona.addEventListener('pointerdown', () => { try { ac(); if (musAudio && musAudio.paused && musicas.length) musAudio.play().catch(() => {}); } catch (_) {} });
 }
 
 let camAlvoX = 0, camMeioX = 0, camModo = 'frente', camAng = 0, camCiclo = 0, angS = 0, distS = 10, inclS = 18;
