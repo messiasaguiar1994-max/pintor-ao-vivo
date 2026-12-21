@@ -21,7 +21,8 @@ h1{font-size:20px;margin:0 0 8px}
 #voa.on{background:#ffd60a;color:#222}
 #botoes{display:flex;flex-direction:column;gap:18px;align-items:center}
 #spr{width:min(26vw,120px);height:min(26vw,120px);border-radius:50%;border:0;font-size:16px;font-weight:800;background:#ff2e63;color:#fff;box-shadow:0 6px 18px #0008}
-#spr:active{background:#ffd60a;color:#222}
+#spr:active,#dan:active{background:#ffd60a;color:#222}
+#dan{width:min(22vw,100px);height:min(22vw,100px);border-radius:50%;border:0;font-size:14px;font-weight:800;background:#8338ec;color:#fff;box-shadow:0 6px 18px #0008}
 small{display:block;opacity:.75;font-size:12px;margin-top:6px}
 </style>
 </head>
@@ -30,11 +31,11 @@ small{display:block;opacity:.75;font-size:12px;margin-top:6px}
   <h1>👑 Controle do ADM DA LIVE</h1>
   <input id="usu" placeholder="@usuário da live" autocomplete="off" autocapitalize="off">
   <div id="st">Digite o @ da conta que está ao vivo</div>
-  <small>Direcional: igual à tela (▲ sobe na tela, ▼ desce, ◀ ▶ lados) · SPRINT: pequeno avanço · FLUTUAR: segure para voar</small>
+  <small>Direcional: igual à tela (▲ sobe na tela, ▼ desce, ◀ ▶ lados) · SPRINT: pequeno avanço · FLUTUAR: segure para voar · DANÇAR: para e dança (aperte de novo para trocar)</small>
 </div>
 <div id="area">
   <div id="base"><div id="pino"></div></div>
-  <div id="botoes"><button id="spr">SPRINT</button><button id="voa">FLUTUAR</button></div>
+  <div id="botoes"><button id="dan">DANÇAR</button><button id="spr">SPRINT</button><button id="voa">FLUTUAR</button></div>
 </div>
 <script>
 'use strict';
@@ -79,6 +80,8 @@ voa.addEventListener('pointerup', para); voa.addEventListener('pointercancel', p
 // sprint: um toque = um pequeno avanço (vai na hora, sem esperar)
 $('spr').addEventListener('pointerdown', (e) => { e.preventDefault(); const u = limpa(); if (!u) return;
   fetch(`${BASE}/adm?usuario=${encodeURIComponent(u)}&jx=${jx.toFixed(2)}&jz=${jz.toFixed(2)}&f=${f}&sp=1`, { cache: 'no-store' }).catch(() => {}); });
+$('dan').addEventListener('pointerdown', (e) => { e.preventDefault(); const u = limpa(); if (!u) return;
+  fetch(`${BASE}/adm?usuario=${encodeURIComponent(u)}&jx=0&jz=0&f=0&dz=1`, { cache: 'no-store' }).catch(() => {}); });
 if (limpa()) teste();
 </script>
 </body>

@@ -29,6 +29,7 @@ canvas{display:block;position:absolute;left:50%;top:50%;transform:translate(-50%
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
+import { retargetDancas } from './c3d/retarget.js';
 
 const Q = new URLSearchParams(location.search);
 const BASE = (Q.get('s') || location.origin).replace(/\/+$/, '');
@@ -598,7 +599,7 @@ function conectar() {
     if (d.tipo === 'chat') comentario(id, d.nome, d.fotos, d.texto);
     else if (d.tipo === 'chegou') chegou(id, d.nome, d.fotos);
     else if (d.tipo === 'curtida') curtidasDe(d.id ? id : '', d.nome, d.fotos, +d.n || 1);
-    else if (d.tipo === 'adm') { remoto.jx = +d.jx || 0; remoto.jz = +d.jz || 0; remoto.f = +d.f || 0; remoto.t = performance.now(); if (+d.sp) sprintAdm(); }
+    else if (d.tipo === 'adm') { remoto.jx = +d.jx || 0; remoto.jz = +d.jz || 0; remoto.f = +d.f || 0; remoto.t = performance.now(); if (+d.sp) sprintAdm(); if (+d.dz) dancarAdm(); }
     else if (d.tipo === 'presente') presente(id, d.nome, d.fotos, +d.qtd || 1, +d.diamantes || 1);
   };
   es.onerror = () => status('Sem conexão com o servidor... tentando de novo', true);
@@ -626,7 +627,7 @@ if (TESTE) addEventListener('keydown', (e) => {
   if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
   if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
 });
-window.__corrida = { sprintAdm, admCtrl(jx, jz, f) { remoto.jx = jx; remoto.jz = jz; remoto.f = f; remoto.t = performance.now() + 1e6; }, get adm() { const c = corredores.find(c => c.adm); return c && { d: +c.d.toFixed(1), z: +c.zLivre.toFixed(1), voo: +c.voo.toFixed(2), anim: c.b && c.b.nome }; }, mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+window.__corrida = { sprintAdm, dancarAdm, get dancas() { return dancasAdm; }, admCtrl(jx, jz, f) { remoto.jx = jx; remoto.jz = jz; remoto.f = f; remoto.t = performance.now() + 1e6; }, get adm() { const c = corredores.find(c => c.adm); return c && { d: +c.d.toFixed(1), z: +c.zLivre.toFixed(1), voo: +c.voo.toFixed(2), anim: c.b && c.b.nome, danca: c.dancando }; }, mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
 
 // limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
 setInterval(() => {
@@ -660,14 +661,24 @@ function lerControle() {
 // para baixo = vem na direção da câmera, para os lados = lados da tela. Vale andando e flutuando.
 const _fw = new THREE.Vector3();
 let ultSprintAdm = 0;
+let idxDanca = 0, ultFalaDanca = -99;
+function dancarAdm() { // para e dança para provocar; apertar de novo troca a dança; mexer o direcional ou flutuar para de dançar
+  const c = corredores.find(c => c.adm); if (!c || fase === 'podio') return;
+  c.dancando = dancasAdm[idxDanca++ % dancasAdm.length]; c.vx = c.vz = 0; c.avAdm = 0;
+  // a câmera chega perto para todo mundo ver a provocação (se não estiver mostrando um presente)
+  if (fase === 'corrida' && !(destaque && destaque.tipo === 'presente') && !filaDestaque.some(d => d.c === c)) { if (destaque && destaque.tipo === 'entrada') destaque = null; filaDestaque.unshift({ c, tipo: 'entrada', t: 0 }); }
+  if (tempo - ultFalaDanca > 20) { ultFalaDanca = tempo; fala(['O ADM parou pra dançar! Vão deixar?', 'Olha o ADM provocando a galera!', 'O ADM tá dançando na cara de vocês!'][(Math.random() * 3) | 0]); }
+}
 function sprintAdm() { // pequeno sprint (curto e mais fraco que o das 50 curtidas), pode usar à vontade
   const c = corredores.find(c => c.adm); if (!c || fase !== 'corrida' || c.fin) return;
-  const agora = performance.now(); if (agora - ultSprintAdm < 300) return; ultSprintAdm = agora;
+  const agora = performance.now(); if (agora - ultSprintAdm < 300) return; ultSprintAdm = agora; c.dancando = null;
   c.avAdm = Math.min(c.avAdm + 1.1, 2.2); sfx.sprint(panDe(c));
   for (let i = 0; i < 8; i++) solta(c.d, c.voo + 0.3 + Math.random(), c.zLivre, -1.5 - Math.random() * 2, Math.random(), (Math.random() - 0.5), '#ffe680', 0.45, false);
 }
 function moverAdm(c, dt, correndo) {
   lerControle();
+  if (c.dancando && (Math.hypot(ctrl.jx, ctrl.jz) > 0.3 || ctrl.f || c.fin)) c.dancando = null;
+  if (c.dancando) { c.vx = c.vz = 0; c.v = 0; c.voo = Math.max(0, c.voo - 3 * dt); return; }
   const livre = correndo && !c.fin;
   cam.getWorldDirection(_fw); _fw.y = 0; if (_fw.lengthSq() < 1e-4) _fw.set(-1, 0, 0); _fw.normalize();
   const rx = -_fw.z, rz = _fw.x; // direita da tela no chão
@@ -687,7 +698,7 @@ function moverAdm(c, dt, correndo) {
   c.v = Math.hypot(c.vx, c.vz) + (c.avAdm > 0 ? 6 : 0);
   if (Math.hypot(c.vx, c.vz) > 0.3) c.dir = Math.atan2(c.vx, c.vz); else if (c.avAdm > 0) c.dir = Math.PI / 2;
 }
-addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if (ADM && (k === 'e' || k === 'shift') && !e.repeat) sprintAdm(); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' '].includes(k)) { teclas.add(k); if (ADM) e.preventDefault(); } });
+addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if (ADM && (k === 'e' || k === 'shift') && !e.repeat) sprintAdm(); if (ADM && k === 'x' && !e.repeat) dancarAdm(); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' '].includes(k)) { teclas.add(k); if (ADM) e.preventDefault(); } });
 addEventListener('keyup', (e) => teclas.delete(e.key.toLowerCase()));
 addEventListener('blur', () => teclas.clear());
 // controle na tela (app no celular, ou &toque=1):
@@ -703,6 +714,7 @@ if (ADM && (window.Capacitor || Q.get('toque') === '1')) {
   #jpino{position:absolute;left:32px;top:32px;width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#ffd60a 45%,#c99700);box-shadow:0 4px 12px #0007}
   .jbot{position:fixed;right:14px;width:62px;height:62px;border-radius:50%;border:2px solid #fff8;color:#fff;font:800 10px system-ui;z-index:6;touch-action:none;opacity:.85}
   #jspr{bottom:176px;background:#ff2e63}
+  #jdan{bottom:252px;background:#8338ec}
   #jvoa{bottom:100px;background:#00a896}
   .jbot.on{background:#ffd60a;color:#222}
   #cfg{z-index:7}`;
@@ -713,7 +725,8 @@ if (ADM && (window.Capacitor || Q.get('toque') === '1')) {
   const base = document.createElement('div'); base.id = 'jbase'; base.innerHTML = '<div id="jpino"></div>'; document.body.appendChild(base);
   const pino = base.firstChild;
   const botao = (id, txt) => { const b = document.createElement('button'); b.id = id; b.className = 'jbot'; b.textContent = txt; document.body.appendChild(b); return b; };
-  const spr = botao('jspr', 'SPRINT'), voa = botao('jvoa', 'FLUTUAR');
+  const spr = botao('jspr', 'SPRINT'), voa = botao('jvoa', 'FLUTUAR'), dan = botao('jdan', 'DANÇAR');
+  dan.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); dan.classList.add('on'); dancarAdm(); setTimeout(() => dan.classList.remove('on'), 150); });
   let id = null, cx = 0, cy = 0;
   const R = 56;
   zona.addEventListener('pointerdown', (e) => { if (id !== null) return; e.preventDefault(); id = e.pointerId; zona.setPointerCapture(id); cx = e.clientX; cy = e.clientY;
@@ -952,7 +965,8 @@ function desenhar3D(dt) {
     if (c.giro > 0) ry += c.giro * Math.PI * 4;
     b.root.position.set(x, y, z); b.root.rotation.order = 'YXZ'; b.root.rotation.set(c.v > 0.2 && fase === 'corrida' ? (c.av > 0.5 ? 0.32 : 0.16) : 0, ry, 0); b.root.scale.setScalar(s);
     b.sombra.visible = true; b.sombra.position.set(x, 0.03, z); b.sombra.scale.setScalar((1 - c.pulo * 0.4) * (c.adm ? 1 / (1 + c.voo * 0.6) : 1));
-    if (c.adm) { aneisAdm(c, x, z, y); if (c.voo > 0.45) { b.toca('flutuar', 1); b.root.rotation.x = clamp(c.vx * 0.05, -0.2, 0.25); } else if (c.v > 0.3 && fase !== 'podio') b.toca('corre', clamp(1.1 + c.v * 0.45, 1.4, 4.5)); else b.toca(c.fin === 1 ? 'celebrate' : 'idle', 1); }
+    if (c.adm && c.dancando && fase !== 'podio') { aneisAdm(c, x, z, y); b.toca(c.dancando, 1); b.root.rotation.set(0, Math.atan2(cam.position.x - x, cam.position.z - z), 0); }
+    else if (c.adm) { aneisAdm(c, x, z, y); if (c.voo > 0.45) { b.toca('flutuar', 1); b.root.rotation.x = clamp(c.vx * 0.05, -0.2, 0.25); } else if (c.v > 0.3 && fase !== 'podio') b.toca('corre', clamp(1.1 + c.v * 0.45, 1.4, 4.5)); else b.toca(c.fin === 1 ? 'celebrate' : 'idle', 1); }
     else if (fase === 'contagem' || c.v < 0.2) b.toca(c.fin === 1 ? 'celebrate' : 'idle', 1);
     else b.toca('corre', clamp(1.1 + c.v * 0.32, 1.6, 4.5));
     // animação: quem está longe da câmera atualiza menos vezes (mais leve)
@@ -1141,8 +1155,22 @@ function desenharUI() {
     });
     KEYS = Object.keys(KITS);
     aplicarTema(); montarLargada(); pronto3D = true;
+    if (ADM && KITS.t1) setTimeout(() => carregarDancasAdm(Lo, PASTA, turma).catch(e => console.warn('danças do ADM:', e)), 500);
   } catch (e) { console.error(e); status('Não consegui carregar os personagens 3D: ' + e.message, true); }
 })();
+// danças do Mixamo passadas para o esqueleto do ADM (samba, charleston, chicken...)
+const DANCAS_ADM = ['samba', 'charleston', 'chicken', 'twist', 'booty', 'step', 'slide', 'soul', 'runningman', 'house'];
+let dancasAdm = ['danca1', 'capoeira'];
+async function carregarDancasAdm(Lo, PASTA, turma) {
+  const an = await Lo.loadAsync(PASTA + 'animacoes.glb'), kit = KITS.t1;
+  const m = SkeletonUtils.clone(kit.base); m.position.set(0, 0, 0); m.quaternion.copy(kit.q); m.scale.copy(kit.sc);
+  const g = new THREE.Group(); g.add(m);
+  const walk = an.animations.find(a => a.name === 'walk'), andar = kit.clips.andar;
+  const novos = retargetDancas(m, an.scene, an.animations.filter(a => DANCAS_ADM.includes(a.name)), walk, andar);
+  for (const [n, c] of Object.entries(novos)) { kit.clips[n] = c; if (!kit.dancas.includes(n)) kit.dancas.push(n); }
+  dancasAdm = DANCAS_ADM.filter(n => kit.clips[n]).concat(['danca1', 'capoeira'].filter(n => kit.clips[n]));
+  console.log('danças do ADM prontas:', dancasAdm.join(', '));
+}
 let ant = performance.now(), mediaQ = 1 / 60, checaT = 0;
 function loop(t) {
   requestAnimationFrame(loop);

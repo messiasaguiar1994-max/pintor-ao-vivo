@@ -238,7 +238,7 @@ http.createServer((req, res) => {
     const num = (k) => Math.max(-1, Math.min(1, Number(u.searchParams.get(k)) || 0));
     const s = salas.get(usuario);
     let jogos = 0;
-    if (s) { for (const c of s.clientes) if (c._corrida) jogos++; s.emitCorrida({ tipo: 'adm', jx: num('jx'), jz: num('jz'), f: num('f') > 0 ? 1 : 0, sp: num('sp') > 0 ? 1 : 0 }); }
+    if (s) { for (const c of s.clientes) if (c._corrida) jogos++; s.emitCorrida({ tipo: 'adm', jx: num('jx'), jz: num('jz'), f: num('f') > 0 ? 1 : 0, sp: num('sp') > 0 ? 1 : 0, dz: num('dz') > 0 ? 1 : 0 }); }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS });
     return res.end(JSON.stringify({ ok: true, jogos }));
   }
