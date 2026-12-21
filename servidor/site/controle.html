@@ -19,6 +19,9 @@ h1{font-size:20px;margin:0 0 8px}
 #pino{width:38%;height:38%;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#ffd60a 45%,#c99700);position:absolute;left:31%;top:31%;box-shadow:0 6px 18px #0008}
 #voa{width:min(26vw,120px);height:min(26vw,120px);border-radius:50%;border:0;font-size:16px;font-weight:800;background:#00c2a8;color:#fff;box-shadow:0 6px 18px #0008}
 #voa.on{background:#ffd60a;color:#222}
+#botoes{display:flex;flex-direction:column;gap:18px;align-items:center}
+#spr{width:min(26vw,120px);height:min(26vw,120px);border-radius:50%;border:0;font-size:16px;font-weight:800;background:#ff2e63;color:#fff;box-shadow:0 6px 18px #0008}
+#spr:active{background:#ffd60a;color:#222}
 small{display:block;opacity:.75;font-size:12px;margin-top:6px}
 </style>
 </head>
@@ -27,11 +30,11 @@ small{display:block;opacity:.75;font-size:12px;margin-top:6px}
   <h1>👑 Controle do ADM DA LIVE</h1>
   <input id="usu" placeholder="@usuário da live" autocomplete="off" autocapitalize="off">
   <div id="st">Digite o @ da conta que está ao vivo</div>
-  <small>Direcional: ▲ corre para a chegada · ◀ ▶ troca de raia · botão: flutuar</small>
+  <small>Direcional: igual à tela (▲ sobe na tela, ▼ desce, ◀ ▶ lados) · SPRINT: pequeno avanço · FLUTUAR: segure para voar</small>
 </div>
 <div id="area">
   <div id="base"><div id="pino"></div></div>
-  <button id="voa">FLUTUAR</button>
+  <div id="botoes"><button id="spr">SPRINT</button><button id="voa">FLUTUAR</button></div>
 </div>
 <script>
 'use strict';
@@ -73,6 +76,9 @@ const voa = $('voa');
 voa.addEventListener('pointerdown', (e) => { e.preventDefault(); voa.setPointerCapture(e.pointerId); f = 1; voa.classList.add('on'); envia(true); });
 const para = () => { f = 0; voa.classList.remove('on'); envia(true); };
 voa.addEventListener('pointerup', para); voa.addEventListener('pointercancel', para);
+// sprint: um toque = um pequeno avanço (vai na hora, sem esperar)
+$('spr').addEventListener('pointerdown', (e) => { e.preventDefault(); const u = limpa(); if (!u) return;
+  fetch(`${BASE}/adm?usuario=${encodeURIComponent(u)}&jx=${jx.toFixed(2)}&jz=${jz.toFixed(2)}&f=${f}&sp=1`, { cache: 'no-store' }).catch(() => {}); });
 if (limpa()) teste();
 </script>
 </body>

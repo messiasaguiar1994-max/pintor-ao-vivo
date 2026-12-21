@@ -42,7 +42,7 @@ const SOM = Q.get('som') !== '0';
 //  - no PC: teclado (setas/WASD + espaço) ou o controle remoto no celular (/controle)
 const ADM = Q.get('adm') === '1';
 const V_ADM = V_BASE_ADM();
-function V_BASE_ADM() { return 3.3 * 1.22; } // um pouco mais rápido que a turma: o chat precisa de tep tep e rosas para ganhar dele
+function V_BASE_ADM() { return 3.3; } // mesma velocidade de todo mundo; a vantagem dele é o botão de sprint
 
 const W = 540, H = 960;
 const L = 260;                 // tamanho da corrida (metros)
@@ -508,9 +508,9 @@ function npc(d) {
   return novoCorredor(p, d);
 }
 function tirar(c) { if (c.b) { soltarBoneco(c.b); c.b = null; } const i = corredores.indexOf(c); if (i >= 0) corredores.splice(i, 1); }
-const pontoEntrada = () => fase === 'contagem' ? -Math.random() * 3 : Math.max(0, camMeioX - 4 - Math.random() * 5);
+const pontoEntrada = () => { if (fase === 'contagem') return 0; const ds = corredores.filter(c => !c.adm && !c.fin).map(c => c.d).sort((a, b) => a - b); return ds.length ? ds[Math.floor(ds.length / 2)] : 0; };
 const pAdm = { id: 'adm', nome: 'ADM DA LIVE', cor: '#ffd60a', av: null, npc: false, adm: true, k3: 't1' };
-function criaAdm() { if (!pAdm.av) pAdm.av = avatarLetra('ADM', '#ffd60a'); const c = novoCorredor(pAdm, 0); c.adm = true; c.zLivre = 0; c.voo = 0; c.vx = 0; c.vz = 0; c.dir = Math.PI / 2; c.d = 1.2; c.ult = Infinity; c.coroa = 1; return c; }
+function criaAdm() { if (!pAdm.av) pAdm.av = avatarLetra('ADM', '#ffd60a'); const c = novoCorredor(pAdm, 0); c.adm = true; c.zLivre = 0; c.voo = 0; c.vx = 0; c.vz = 0; c.dir = Math.PI / 2; c.d = 0; c.ult = Infinity; c.avAdm = 0; c.coroa = 1; return c; }
 function montarLargada() {
   const agora = performance.now();
   corredores.forEach(c => { if (!c.npc && c.av > 0.5) c.p.pend = (c.p.pend || 0) + c.av; });
@@ -521,6 +521,9 @@ function montarLargada() {
   humanos.forEach((h, i) => { const c = novoCorredor(h.p, 0); c.ult = h.ult; c.lane = i % RAIAS; c.d = -Math.floor(i / RAIAS) * 1.6 - Math.random() * 0.3; corredores.push(c); });
   while (corredores.length < 4) { const c = npc(0); c.d = -Math.floor(corredores.length / RAIAS) * 1.6; corredores.push(c); }
   corredores.forEach(c => { c.fin = 0; c.av = c.p.pend || 0; c.p.pend = 0; });
+  // todo mundo na MESMA linha de largada, espalhado pela largura da pista
+  const lista = corredores.slice().sort(() => Math.random() - 0.5), n = lista.length, lim = LARG_PISTA / 2 - 0.5;
+  lista.forEach((c, i) => { const z = n > 1 ? -lim + i * (2 * lim) / (n - 1) : 0; c.d = 0; c.lane = clamp(Math.round(z / LARG_RAIA + (RAIAS - 1) / 2), 0, RAIAS - 1); c.zOff = z - raiaZ(c.lane); });
   if (ADM) corredores.push(criaAdm());
   obst.forEach(o => obstGrupo.remove(o.obj)); obst = []; lugar = 1; primeiroFim = 0; proxObst = 8; podio = [];
 }
@@ -595,7 +598,7 @@ function conectar() {
     if (d.tipo === 'chat') comentario(id, d.nome, d.fotos, d.texto);
     else if (d.tipo === 'chegou') chegou(id, d.nome, d.fotos);
     else if (d.tipo === 'curtida') curtidasDe(d.id ? id : '', d.nome, d.fotos, +d.n || 1);
-    else if (d.tipo === 'adm') { remoto.jx = +d.jx || 0; remoto.jz = +d.jz || 0; remoto.f = +d.f || 0; remoto.t = performance.now(); }
+    else if (d.tipo === 'adm') { remoto.jx = +d.jx || 0; remoto.jz = +d.jz || 0; remoto.f = +d.f || 0; remoto.t = performance.now(); if (+d.sp) sprintAdm(); }
     else if (d.tipo === 'presente') presente(id, d.nome, d.fotos, +d.qtd || 1, +d.diamantes || 1);
   };
   es.onerror = () => status('Sem conexão com o servidor... tentando de novo', true);
@@ -623,7 +626,7 @@ if (TESTE) addEventListener('keydown', (e) => {
   if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
   if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
 });
-window.__corrida = { admCtrl(jx, jz, f) { remoto.jx = jx; remoto.jz = jz; remoto.f = f; remoto.t = performance.now() + 1e6; }, get adm() { const c = corredores.find(c => c.adm); return c && { d: +c.d.toFixed(1), z: +c.zLivre.toFixed(1), voo: +c.voo.toFixed(2), anim: c.b && c.b.nome }; }, mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+window.__corrida = { sprintAdm, admCtrl(jx, jz, f) { remoto.jx = jx; remoto.jz = jz; remoto.f = f; remoto.t = performance.now() + 1e6; }, get adm() { const c = corredores.find(c => c.adm); return c && { d: +c.d.toFixed(1), z: +c.zLivre.toFixed(1), voo: +c.voo.toFixed(2), anim: c.b && c.b.nome }; }, mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
 
 // limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
 setInterval(() => {
@@ -653,24 +656,38 @@ function lerControle() {
   if (performance.now() - remoto.t < 700) { jx += remoto.jx; jz += remoto.jz; f = f || remoto.f; }
   ctrl.jx = clamp(jx, -1, 1); ctrl.jz = clamp(jz, -1, 1); ctrl.f = f;
 }
+// Os controles seguem a TELA: empurrar para cima = o personagem vai para cima na tela (para longe da câmera),
+// para baixo = vem na direção da câmera, para os lados = lados da tela. Vale andando e flutuando.
+const _fw = new THREE.Vector3();
+let ultSprintAdm = 0;
+function sprintAdm() { // pequeno sprint (curto e mais fraco que o das 50 curtidas), pode usar à vontade
+  const c = corredores.find(c => c.adm); if (!c || fase !== 'corrida' || c.fin) return;
+  const agora = performance.now(); if (agora - ultSprintAdm < 300) return; ultSprintAdm = agora;
+  c.avAdm = Math.min(c.avAdm + 1.1, 2.2); sfx.sprint(panDe(c));
+  for (let i = 0; i < 8; i++) solta(c.d, c.voo + 0.3 + Math.random(), c.zLivre, -1.5 - Math.random() * 2, Math.random(), (Math.random() - 0.5), '#ffe680', 0.45, false);
+}
 function moverAdm(c, dt, correndo) {
   lerControle();
   const livre = correndo && !c.fin;
-  // frente/trás (na direção da chegada) e lados (direita do direcional = direita na câmera de frente)
-  const alvoVx = livre ? (ctrl.jx > 0 ? ctrl.jx * V_ADM : ctrl.jx * V_ADM * 0.5) * (c.voo > 0.5 ? 0.9 : 1) * (c.giro > 0 ? 0.3 : 1) : (c.fin ? Math.max(0, Math.min(1.5, (L + 10 - c.d) * 0.5)) : 0);
-  const alvoVz = livre || fase === 'contagem' ? -ctrl.jz * 3.2 : 0;
-  c.vx += (alvoVx - c.vx) * Math.min(1, dt * 6); c.vz += (alvoVz - c.vz) * Math.min(1, dt * 8);
-  if (c.av > 0 && livre) { const extra = Math.min(c.av, V_DISPARO * dt); c.av -= extra; c.d += extra; }
+  cam.getWorldDirection(_fw); _fw.y = 0; if (_fw.lengthSq() < 1e-4) _fw.set(-1, 0, 0); _fw.normalize();
+  const rx = -_fw.z, rz = _fw.x; // direita da tela no chão
+  let mx = _fw.x * ctrl.jx + rx * ctrl.jz, mz = _fw.z * ctrl.jx + rz * ctrl.jz; const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
+  const vel = V_ADM * (c.voo > 0.5 ? 0.95 : 1) * (c.giro > 0 && c.voo < 0.5 ? 0.3 : 1);
+  let alvoVx = livre ? mx * vel : (c.fin ? Math.max(0, Math.min(1.5, (L + 10 - c.d) * 0.5)) : 0);
+  let alvoVz = (livre || fase === 'contagem') && !c.fin ? mz * vel : 0;
+  c.vx += (alvoVx - c.vx) * Math.min(1, dt * 7); c.vz += (alvoVz - c.vz) * Math.min(1, dt * 8);
+  if (livre && c.av > 0) { const extra = Math.min(c.av, V_DISPARO * dt); c.av -= extra; c.d += extra; }
+  if (livre && c.avAdm > 0) { const extra = Math.min(c.avAdm, 9 * dt); c.avAdm -= extra; c.d += extra; }
   c.d += c.vx * dt; if (fase !== 'contagem') c.d = Math.max(c.d, -4);
   const lim = LARG_PISTA / 2 - 0.35; c.zLivre = clamp(c.zLivre + c.vz * dt, -lim, lim);
   c.lane = clamp(Math.round(c.zLivre / LARG_RAIA + (RAIAS - 1) / 2), 0, RAIAS - 1);
-  // flutuar: segura para subir, solta para descer
+  // flutuar: segura para subir, solta para descer (dá para andar para todos os lados no ar)
   const alvoVoo = ctrl.f && fase !== 'podio' ? 2.2 : 0; c.voo += clamp(alvoVoo - c.voo, -3 * dt, 2.6 * dt);
   if (c.voo > 0.3 && Math.random() < 0.5) solta(c.d, c.voo - 0.1, c.zLivre, (Math.random() - 0.5) * 0.6, -1.5, (Math.random() - 0.5) * 0.6, '#ffe680', 0.5, false);
-  c.v = Math.hypot(c.vx, c.vz);
-  if (c.v > 0.3) c.dir = Math.atan2(c.vx, c.vz);
+  c.v = Math.hypot(c.vx, c.vz) + (c.avAdm > 0 ? 6 : 0);
+  if (Math.hypot(c.vx, c.vz) > 0.3) c.dir = Math.atan2(c.vx, c.vz); else if (c.avAdm > 0) c.dir = Math.PI / 2;
 }
-addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' '].includes(k)) { teclas.add(k); if (ADM) e.preventDefault(); } });
+addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if (ADM && (k === 'e' || k === 'shift') && !e.repeat) sprintAdm(); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' '].includes(k)) { teclas.add(k); if (ADM) e.preventDefault(); } });
 addEventListener('keyup', (e) => teclas.delete(e.key.toLowerCase()));
 addEventListener('blur', () => teclas.clear());
 // controle na tela (app no celular, ou &toque=1): direcional + botão de flutuar
@@ -679,10 +696,14 @@ if (ADM && (window.Capacitor || Q.get('toque') === '1')) {
   css.textContent = `#jbase{position:fixed;right:18px;bottom:76px;width:132px;height:132px;border-radius:50%;background:#ffffff26;border:2px solid #ffffff70;z-index:6;touch-action:none}
   #jpino{position:absolute;left:34px;top:34px;width:64px;height:64px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff,#ffd60a 45%,#c99700);box-shadow:0 4px 12px #0007}
   #jvoa{position:fixed;right:166px;bottom:96px;width:72px;height:72px;border-radius:50%;border:0;background:#00c2a8cc;color:#fff;font:800 12px system-ui;z-index:6;touch-action:none}
-  #jvoa.on{background:#ffd60a;color:#222}`;
+  #jvoa.on{background:#ffd60a;color:#222}
+  #jspr{position:fixed;right:176px;bottom:180px;width:64px;height:64px;border-radius:50%;border:0;background:#ff2e63cc;color:#fff;font:800 11px system-ui;z-index:6;touch-action:none}
+  #jspr:active{background:#ffd60a;color:#222}`;
   document.head.appendChild(css);
   const base = document.createElement('div'); base.id = 'jbase'; base.innerHTML = '<div id="jpino"></div>'; document.body.appendChild(base);
   const voa = document.createElement('button'); voa.id = 'jvoa'; voa.textContent = 'FLUTUAR'; document.body.appendChild(voa);
+  const spr = document.createElement('button'); spr.id = 'jspr'; spr.textContent = 'SPRINT'; document.body.appendChild(spr);
+  spr.addEventListener('pointerdown', (e) => { e.preventDefault(); sprintAdm(); });
   const pino = base.firstChild; let id = null;
   const mv = (e) => { const R = base.getBoundingClientRect(), cx = R.left + R.width / 2, cy = R.top + R.height / 2, rad = R.width / 2;
     let dx = (e.clientX - cx) / rad, dy = (e.clientY - cy) / rad; const m = Math.hypot(dx, dy); if (m > 1) { dx /= m; dy /= m; }
@@ -708,6 +729,7 @@ function atualizar(dt) {
     if (faseT >= 3.6) { fase = 'corrida'; faseT = 0; camCiclo = 0; sfx.largada(); }
   }
   const correndo = fase === 'corrida';
+  const soBots = !corredores.some(c => !c.npc && !c.adm);
   for (const c of corredores) {
     c.entra = Math.max(0, c.entra - dt * 2); c.pulo = Math.max(0, c.pulo - dt * 1.8); c.giro = Math.max(0, c.giro - dt);
     c.coroa = c.coroa ? Math.min(1, c.coroa + dt) : 0;
@@ -717,8 +739,9 @@ function atualizar(dt) {
     else if (correndo || (fase === 'podio' && !c.fin)) {
       if (c.fin) v = Math.max(0, Math.min(1.5, (L + 10 - c.d) * 0.5));
       else {
-        v = V_BASE * c.ritmo * (1 + 0.1 * Math.sin(tempo * 0.6 + c.ph)) + vento * 0.25;
-        if (c.giro > 0) v *= 0.3;
+        // todos na MESMA velocidade. Só muda com curtidas/presentes (c.av) — ou quando não tem
+        // ninguém da live na corrida: aí a turma corre com ritmos diferentes e alguém vence sozinho
+        v = soBots ? V_BASE * c.ritmo * (1 + 0.1 * Math.sin(tempo * 0.6 + c.ph)) : V_BASE;
         if (c.av > 0) { const extra = Math.min(c.av, V_DISPARO * dt); c.av -= extra; v += extra / dt; if (Math.random() < (nivelLeve >= 3 ? 0.2 : 0.6)) solta(c.d - 0.3, 0.3 + Math.random() * 1.2, zDe(c), -3, 0.5, 0, c.coroa ? '#ff5c8a' : '#ffffff', 0.5, false); }
       }
       if (fase === 'podio') v = Math.min(v, 2);
@@ -755,7 +778,7 @@ function atualizar(dt) {
     if (proxObst <= 0 && top < L - 40) {
       proxObst = 7 + Math.random() * 6; const d0 = top + 18, r = Math.random();
       if (r < 0.35) { const o = { tp: 'barreira', d: d0, lane: -1, feito: new Set() }; criaObst(o); obst.push(o); }
-      else { const tp = r < 0.7 ? 'banana' : 'turbo'; [...Array(RAIAS).keys()].sort(() => Math.random() - 0.5).slice(0, 4).forEach((l, k) => { const o = { tp, d: d0 + k * 2, lane: l, feito: new Set() }; criaObst(o); obst.push(o); }); }
+      else { const tp = 'banana'; [...Array(RAIAS).keys()].sort(() => Math.random() - 0.5).slice(0, 4).forEach((l, k) => { const o = { tp, d: d0 + k * 2, lane: l, feito: new Set() }; criaObst(o); obst.push(o); }); }
     }
     obst = obst.filter(o => { if (o.d < camAlvoX - 60) { obstGrupo.remove(o.obj); return false; } return true; });
     const lid = corredores.slice().sort((a, b) => b.d - a.d)[0];
