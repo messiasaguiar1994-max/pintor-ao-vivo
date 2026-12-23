@@ -84,7 +84,7 @@ function Abrir($j, $c) {
   $dir = (Resolve-Path (Join-Path $pasta $j.dir)).Path
   Instalar $dir
   # chaves (so as que estiverem preenchidas)
-  foreach ($k in 'EULER_API_KEY', 'OPENAI_API_KEY', 'FISH_API_KEY', 'FISH_VOICE_ID') { if ($c.$k) { Set-Item -Path "env:$k" -Value $c.$k } }
+  foreach ($k in 'EULER_API_KEY', 'OPENAI_API_KEY', 'FISH_API_KEY', 'FISH_VOICE_ID', 'FISH_VOICE_STREAMER') { if ($c.$k) { Set-Item -Path "env:$k" -Value $c.$k } }
   $env:PORT = "$($j.porta)"
   $titulo = "$($j.n) - NAO FECHE ESTA JANELA durante a live"
   Start-Process -FilePath 'cmd.exe' -ArgumentList "/k title $titulo & cd /d `"$dir`" & node $($j.arq)" -WorkingDirectory $dir
@@ -109,7 +109,7 @@ function Chaves($c) {
   Write-Host ''
   Write-Host ' Chaves (ficam SO neste PC, em C:\JogosDaLive\config.json). Aperte Enter para manter como esta.' -ForegroundColor Cyan
   Write-Host ' Copie cada chave do painel do Render (Environment) ou do site de cada servico.' -ForegroundColor DarkGray
-  foreach ($k in 'EULER_API_KEY', 'OPENAI_API_KEY', 'FISH_API_KEY', 'FISH_VOICE_ID') {
+  foreach ($k in 'EULER_API_KEY', 'OPENAI_API_KEY', 'FISH_API_KEY', 'FISH_VOICE_ID', 'FISH_VOICE_STREAMER') {
     $tem = if ($c.$k) { '(ja preenchida)' } else { '(vazia)' }
     $v = Read-Host "  $k $tem"
     if ($v.Trim()) { $c.$k = $v.Trim() }

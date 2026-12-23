@@ -227,7 +227,7 @@ async function voz(res, txt, v) {
 //   OPENAI_API_KEY, FISH_API_KEY, FISH_VOICE_ID   (opcional: OPENAI_MODEL, FISH_MODEL)
 // Sem chave da OpenAI ele usa frases prontas; sem Fish ele usa a voz grátis do Edge (Antônio).
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '', OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
-const FISH_API_KEY = process.env.FISH_API_KEY || '', FISH_VOICE_ID = process.env.FISH_VOICE_ID || process.env.FISH_VOICE_STREAMER || '', FISH_MODEL = process.env.FISH_MODEL || 's2.1-pro-free';
+const FISH_API_KEY = process.env.FISH_API_KEY || '', FISH_VOICE_ID = process.env.FISH_VOICE_STREAMER || process.env.STREAMER_VOICE_ID || process.env.FISH_VOICE_ID || '', FISH_MODEL = process.env.FISH_MODEL || 's2.1-pro-free';
 const PERSONA_ADM = `Você é o "ADM DA LIVE", um streamer gamer brasileiro jovem, de boné e balaclava preta, fazendo live no TikTok.
 Você está JOGANDO a Corrida Maluca CONTRA o chat: você controla o seu corredor e os espectadores correm com os deles.
 Jeito: muito zoeiro, provocador e cheio de energia, mas sempre amigável e respeitoso. Fala como streamer brasileiro (gírias leves: "mano", "parça", "bora", "tá maluco", "vem tranquilo").
@@ -274,7 +274,7 @@ http.createServer((req, res) => {
     const num = (k) => Math.max(-1, Math.min(1, Number(u.searchParams.get(k)) || 0));
     const s = salas.get(usuario);
     let jogos = 0;
-    if (s) { for (const c of s.clientes) if (c._corrida) jogos++; s.emitCorrida({ tipo: 'adm', jx: num('jx'), jz: num('jz'), f: num('f') > 0 ? 1 : 0, sp: num('sp') > 0 ? 1 : 0, dz: num('dz') > 0 ? 1 : 0 }); }
+    if (s) { for (const c of s.clientes) if (c._corrida) jogos++; s.emitCorrida({ tipo: 'adm', jx: num('jx'), jz: num('jz'), f: num('f') > 0 ? 1 : 0, sp: num('sp') > 0 ? 1 : 0, dz: num('dz') > 0 ? 1 : 0, pil: u.searchParams.has('pil') ? (num('pil') > 0 ? 1 : 0) : -1 }); }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS });
     return res.end(JSON.stringify({ ok: true, jogos }));
   }
