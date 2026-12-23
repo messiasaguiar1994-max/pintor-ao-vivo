@@ -638,7 +638,7 @@ if (TESTE) addEventListener('keydown', (e) => {
   if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
   if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
 });
-window.__corrida = { get legenda() { return legenda; }, falarTeste(t) { admFala({ tipo: t || 'pronta' }); }, sprintAdm, dancarAdm, get dancas() { return dancasAdm; }, admCtrl(jx, jz, f) { remoto.jx = jx; remoto.jz = jz; remoto.f = f; remoto.t = performance.now() + 1e6; }, get adm() { const c = corredores.find(c => c.adm); return c && { d: +c.d.toFixed(1), z: +c.zLivre.toFixed(1), voo: +c.voo.toFixed(2), anim: c.b && c.b.nome, danca: c.dancando }; }, mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+window.__corrida = { get legenda() { return legenda; }, falarTeste(t) { admFala({ tipo: t || 'pronta' }); }, sprintAdm, dancarAdm, get dancas() { return dancasAdm; }, admCtrl(jx, jz, f) { remoto.jx = jx; remoto.jz = jz; remoto.f = f; remoto.t = performance.now() + 1e6; }, alternarPiloto, get piloto() { return pilotoLigado; }, get adm() { const c = corredores.find(c => c.adm); return c && { d: +c.d.toFixed(1), z: +c.zLivre.toFixed(1), voo: +c.voo.toFixed(2), anim: c.b && c.b.nome, danca: c.dancando }; }, mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
 
 // limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
 setInterval(() => {
@@ -670,12 +670,23 @@ function lerControle() {
   if (Math.abs(ctrl.jx) > 0.15 || Math.abs(ctrl.jz) > 0.15 || ctrl.f) ultToqueHumano = performance.now();
 }
 // ---------------- ADM: piloto automático ----------------
-// Se ninguém mexer no ADM por alguns segundos, ele joga sozinho: corre, troca de raia, flutua, dá sprint,
-// para pra dançar na cara de quem está perto e provoca o chat. Basta mexer no controle para retomar.
-const PILOTO = Q.get('piloto') !== '0', PILOTO_ESPERA = 6000;
-let ultToqueHumano = -1e9, ultProvoca = -99;
+// Tecla P liga/desliga. Ligado, ele joga sozinho a live inteira (corre, troca de raia, flutua, dá sprint,
+// para pra dançar na cara de quem está perto e provoca o chat) até apertar P de novo.
+// Mexer no controle com o piloto ligado só assume enquanto estiver mexendo; ao soltar, o piloto continua.
+let pilotoLigado = false; try { pilotoLigado = localStorage.getItem('pilotoAdm') === '1'; } catch (_) {}
+let ultToqueHumano = -1e9, ultProvoca = -99, avisoPiloto = null;
+function alternarPiloto() {
+  pilotoLigado = !pilotoLigado; try { localStorage.setItem('pilotoAdm', pilotoLigado ? '1' : '0'); } catch (_) {}
+  avisoPiloto = { t: performance.now(), on: pilotoLigado };
+}
+function desenharAvisoPiloto() {
+  if (!avisoPiloto) return; const t = (performance.now() - avisoPiloto.t) / 1000; if (t > 1.6) { avisoPiloto = null; return; }
+  const a = Math.min(1, (1.6 - t) * 3); g.save(); g.globalAlpha = a; g.font = 'bold 18px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  const txt = avisoPiloto.on ? '🤖 Piloto ligado' : '🎮 Piloto desligado', w = g.measureText(txt).width + 30, y = TOPO + 125;
+  g.fillStyle = avisoPiloto.on ? 'rgba(20,120,60,.85)' : 'rgba(120,30,30,.85)'; rr(W / 2 - w / 2, y - 18, w, 36, 18); g.fill(); g.fillStyle = '#fff'; g.fillText(txt, W / 2, y); g.restore();
+}
 const pil = { acao: 'corre', ate: 0, zAlvo: 0, zAte: 0, sprints: 0, proxSprint: 0, alvo: null };
-function pilotoAtivo() { return ADM && PILOTO && performance.now() - ultToqueHumano > PILOTO_ESPERA; }
+function pilotoAtivo() { return ADM && pilotoLigado && performance.now() - ultToqueHumano > 1200; }
 function provocaChat(motivo, nome) { if (tempo - ultProvoca < 28) return; ultProvoca = tempo; eventoAdm('provoca', nome, motivo); }
 function pilotar(c) { // devolve o movimento no chão: mx = para a chegada, mz = para os lados
   if (fase !== 'corrida' || c.fin) { pil.acao = 'corre'; pil.ate = 0; return { mx: 0, mz: 0, f: 0 }; }
@@ -750,7 +761,7 @@ function moverAdm(c, dt, correndo) {
   c.v = Math.hypot(c.vx, c.vz) + (c.avAdm > 0 ? 6 : 0);
   if (Math.hypot(c.vx, c.vz) > 0.3) c.dir = Math.atan2(c.vx, c.vz); else if (c.avAdm > 0) c.dir = Math.PI / 2;
 }
-addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if (ADM && (k === 'e' || k === 'shift') && !e.repeat) sprintAdm(); if (ADM && k === 'x' && !e.repeat) dancarAdm(); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' '].includes(k)) { teclas.add(k); if (ADM) e.preventDefault(); } });
+addEventListener('keydown', (e) => { const k = e.key.toLowerCase(); if (ADM && (k === 'e' || k === 'shift') && !e.repeat) sprintAdm(); if (ADM && k === 'x' && !e.repeat) dancarAdm(); if (ADM && k === 'p' && !e.repeat) alternarPiloto(); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'w', 'a', 's', 'd', ' '].includes(k)) { teclas.add(k); if (ADM) e.preventDefault(); } });
 addEventListener('keyup', (e) => teclas.delete(e.key.toLowerCase()));
 addEventListener('blur', () => teclas.clear());
 // controle na tela (app no celular, ou &toque=1):
@@ -1290,7 +1301,7 @@ function desenharStreamer() {
 function desenharUI() {
   g.clearRect(0, 0, W, H);
   if (!pronto3D) { carregando(); return; }
-  desenharStreamer(); desenharRotulos(); desenharHUD(); desenharLegenda(); desenharParts2D(); desenharContagem(); desenharPodio(); desenharMomento();
+  desenharStreamer(); desenharRotulos(); desenharHUD(); desenharLegenda(); desenharParts2D(); desenharContagem(); desenharPodio(); desenharMomento(); desenharAvisoPiloto();
 }
 
 // =====================================================================
