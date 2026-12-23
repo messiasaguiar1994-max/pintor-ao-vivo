@@ -1127,8 +1127,16 @@ function carregando() {
 // =====================================================================
 //  STREAMER "ADM DA LIVE": respira, pisca e conversa com o chat (IA + voz do Fish)
 // =====================================================================
-const imgAberto = new Image(), imgFechado = new Image();
-if (STREAMER) { imgAberto.src = './c3d/streamer_aberto.jpg'; imgFechado.src = './c3d/streamer_fechado.jpg'; }
+const imgAberto = new Image(), imgFechado = new Image(), imgNeon = new Image();
+if (STREAMER) { imgAberto.src = './c3d/streamer_aberto.jpg'; imgFechado.src = './c3d/streamer_fechado.jpg'; imgNeon.src = './c3d/streamer_neon.png'; }
+const NEON_X = 605, NEON_Y = 45; // posição do controle de neon na foto
+// luz de neon: quase sempre acesa com um leve tremor e, de vez em quando, uma piscada falhando
+const piscaNeon = { prox: 3000, ini: 0, ate: 0, seed: 1 }, piscaPlaca = { prox: 7000, ini: 0, ate: 0, seed: 7 };
+function neon(st, agora) {
+  if (agora > st.prox) { st.ini = agora; st.ate = agora + 350 + Math.random() * 750; st.prox = st.ate + 4500 + Math.random() * 9000; st.seed = Math.random() * 100; }
+  if (agora >= st.ini && agora < st.ate) { const k = Math.floor((agora - st.ini) / 60); return rnd(k, st.seed) < 0.5 ? 0.12 : 1; }
+  return 0.92 + 0.05 * Math.sin(agora * 0.031) + 0.03 * Math.sin(agora * 0.17);
+}
 let admFalando = false, ultFalaAdm = -99, ultRespChat = -99, legenda = null, piscaAte = 0, proxPisca = 2500, admServ = { ia: false, fish: false }, admOcupado = false;
 const filaAdm = [], chatRecente = [];
 if (STREAMER && !DEMO) fetch(BASE + '/adm/status').then(r => r.json()).then(j => { admServ = j; }).catch(() => {});
@@ -1216,22 +1224,21 @@ function desenharStreamer() {
     // respiração: o peito sobe e desce devagar (escala um pouco maior na vertical), e ao falar a cabeça balança de leve
     const base = TOPO + ih * 0.35 + resp * 1.5;
     g.save(); g.translate(W / 2, base); g.rotate(fal * 0.008); g.scale(1 + resp * 0.004, 1 + resp * 0.009 + Math.abs(fal) * 0.004);
-    g.drawImage(img, -iw / 2, -ih, iw, ih); g.restore();
+    g.drawImage(img, -iw / 2, -ih, iw, ih);
+    if (imgNeon.complete && imgNeon.naturalWidth) { // controle de neon da parede piscando
+      const I = neon(piscaNeon, performance.now()), nx = -iw / 2 + NEON_X * k, ny = -ih + NEON_Y * k, nw = imgNeon.naturalWidth * k, nh = imgNeon.naturalHeight * k;
+      g.globalAlpha = I; g.drawImage(imgNeon, nx, ny, nw, nh);
+      if (nivelLeve < 2) { g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.35 * I; g.filter = 'blur(5px)'; g.drawImage(imgNeon, nx, ny, nw, nh); g.filter = 'none'; g.globalCompositeOperation = 'source-over'; }
+      g.globalAlpha = 1;
+    }
+    g.restore();
   }
   // placa com o nome
   g.font = 'bold 15px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
-  const tag = '👑 ADM DA LIVE', tw = g.measureText(tag).width + 20;
-  g.fillStyle = 'rgba(0,0,0,.55)'; rr(12, 12, tw, 28, 14); g.fill(); g.fillStyle = '#ffd60a'; g.fillText(tag, 22, 27);
+  const tag = '👑 ADM DA LIVE', tw = g.measureText(tag).width + 20, Ip = neon(piscaPlaca, performance.now());
+  g.fillStyle = 'rgba(0,0,0,.55)'; rr(12, 12, tw, 28, 14); g.fill();
+  g.save(); g.shadowColor = 'rgba(255,214,10,' + (0.9 * Ip) + ')'; g.shadowBlur = 14 * Ip; g.globalAlpha = 0.35 + 0.65 * Ip; g.fillStyle = Ip > 0.5 ? '#ffd60a' : '#8a7420'; g.fillText(tag, 22, 27); g.restore();
   if (admFalando) { g.fillStyle = '#ff2e63'; g.beginPath(); g.arc(12 + tw + 12, 26, 5 + Math.abs(Math.sin(tempo * 8)) * 2, 0, 7); g.fill(); }
-  // legenda do que ele está falando
-  if (legenda) {
-    const a = clamp(Math.min(legenda.t / 0.25, (legenda.dur + 0.5 - legenda.t) / 0.4), 0, 1);
-    g.globalAlpha = a; g.font = '700 16px system-ui,sans-serif';
-    const ls = quebraTxt(legenda.txt, W - 70).slice(0, 3), lh = 21, hh = ls.length * lh + 16, yy = TOPO - hh - 12;
-    g.fillStyle = 'rgba(0,0,0,.62)'; rr(18, yy, W - 36, hh, 14); g.fill();
-    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'top'; ls.forEach((l, i) => g.fillText(l, W / 2, yy + 8 + i * lh));
-    g.globalAlpha = 1;
-  }
   g.restore();
   // faixa brilhante separando o streamer do jogo
   const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#5b7cfa'); gr.addColorStop(0.5, '#c86bfa'); gr.addColorStop(1, '#5b7cfa');
