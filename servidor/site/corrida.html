@@ -234,16 +234,16 @@ const GANHO = { entra: 5, sprint: 6, rosa: 1.6, pulo: 4, escorrega: 1.8, conta: 
 for (const k of Object.keys(sfx)) { const f = sfx[k]; sfx[k] = (...a) => { ganho = GANHO[k] || 1; try { f(...a); } finally { ganho = 1; } }; }
 addEventListener('pointerdown', () => ac());
 // ambiente: volume da torcida por fase, passos dos zumbis, gemidos de vez em quando, abafado na câmera lenta
-let passoT = 0, gemidoT = 6;
+let passoT = 0, gemidoT = 6; const AMBIENTE = Q.get('ambiente') === '1' || Q.get('torcida') === '1';
 function atualizarSom(dt) {
   if (gravando) return;
   if (!AC || !torcidaG) { if (pronto3D) ac(); return; }
   const t = AC.currentTime, lento = emCameraLenta();
-  // o murmúrio contínuo da torcida soava como chiado: agora só toca com &torcida=1
-  const nivel = Q.get('torcida') !== '1' ? 0 : fase === 'podio' ? 0.32 : fase === 'contagem' ? 0.13 : 0.15 + Math.min(0.12, vento * 0.06);
+  // torcida contínua, passos e gritos de fundo soavam como chiado e "toc toc": só tocam com &ambiente=1
+  const nivel = !AMBIENTE ? 0 : fase === 'podio' ? 0.32 : fase === 'contagem' ? 0.13 : 0.15 + Math.min(0.12, vento * 0.06);
   torcidaG.gain.setTargetAtTime(nivel, t, 0.4);
   ambFiltro.frequency.setTargetAtTime(lento ? 500 : 9000, t, 0.15);
-  if (fase === 'corrida') {
+  if (fase === 'corrida' && AMBIENTE) {
     const n = corredores.length; passoT -= dt * Math.min(9, 3 + n * 0.25);
     if (passoT <= 0) { passoT = 1; sfx.passo((Math.random() - 0.5) * 1.5, Math.min(1, 0.4 + n / 40)); }
     gemidoT -= dt; if (gemidoT <= 0) { gemidoT = 8 + Math.random() * 8; grito(0.45); } // a galera vibra de vez em quando
