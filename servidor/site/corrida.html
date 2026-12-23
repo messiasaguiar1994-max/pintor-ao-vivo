@@ -239,7 +239,8 @@ function atualizarSom(dt) {
   if (gravando) return;
   if (!AC || !torcidaG) { if (pronto3D) ac(); return; }
   const t = AC.currentTime, lento = emCameraLenta();
-  const nivel = fase === 'podio' ? 0.32 : fase === 'contagem' ? 0.13 : 0.15 + Math.min(0.12, vento * 0.06);
+  // o murmúrio contínuo da torcida soava como chiado: agora só toca com &torcida=1
+  const nivel = Q.get('torcida') !== '1' ? 0 : fase === 'podio' ? 0.32 : fase === 'contagem' ? 0.13 : 0.15 + Math.min(0.12, vento * 0.06);
   torcidaG.gain.setTargetAtTime(nivel, t, 0.4);
   ambFiltro.frequency.setTargetAtTime(lento ? 500 : 9000, t, 0.15);
   if (fase === 'corrida') {
@@ -674,6 +675,7 @@ function lerControle() {
 // para pra dançar na cara de quem está perto e provoca o chat) até apertar P de novo.
 // Mexer no controle com o piloto ligado só assume enquanto estiver mexendo; ao soltar, o piloto continua.
 let pilotoLigado = false; try { pilotoLigado = localStorage.getItem('pilotoAdm') === '1'; } catch (_) {}
+if (Q.get('piloto') === '1') pilotoLigado = true; else if (Q.get('piloto') === '0') pilotoLigado = false; // link já com o piloto ligado
 let ultToqueHumano = -1e9, ultProvoca = -99, avisoPiloto = null;
 function definirPiloto(on, avisar) {
   if (on === pilotoLigado) return; pilotoLigado = on; try { localStorage.setItem('pilotoAdm', on ? '1' : '0'); } catch (_) {}
