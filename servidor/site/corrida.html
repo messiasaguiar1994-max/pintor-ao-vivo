@@ -46,6 +46,9 @@ const V_ADM = V_BASE_ADM();
 function V_BASE_ADM() { return 3.3; } // mesma velocidade de todo mundo; a vantagem dele é o botão de sprint
 
 const W = 540, H = 960;
+// STREAMER (ADM DA LIVE) em cima da tela e o jogo embaixo (&streamer=0 tira o streamer)
+const STREAMER = Q.get('streamer') !== '0';
+const TOPO = STREAMER ? 330 : 0, HG = H - TOPO;
 const L = 260;                 // tamanho da corrida (metros)
 const V_BASE = 3.3;            // velocidade normal (m/s) -> ~80 s de corrida
 const AV_ROSA = L / 20;        // 1 rosa = 1/20 da corrida
@@ -76,6 +79,8 @@ function ajustar() {
   g.setTransform(esc * dpr, 0, 0, esc * dpr, 0, 0);
   renderer.setPixelRatio(nivelLeve === 0 ? Math.min(1.4, esc * dpr) : nivelLeve === 1 ? Math.min(1.0, esc) : nivelLeve === 2 ? Math.min(0.75, esc) : Math.min(0.55, esc)); renderer.setSize(W, H, false);
   renderer.domElement.style.width = W * esc + 'px'; renderer.domElement.style.height = H * esc + 'px';
+  // o 3D só desenha na parte de baixo (a de cima é do streamer)
+  renderer.setViewport(0, 0, W, HG); renderer.setScissor(0, 0, W, HG); renderer.setScissorTest(true);
 }
 addEventListener('resize', ajustar); ajustar();
 const stEl = document.getElementById('st'); let stTmr;
@@ -249,7 +254,8 @@ const panDe = (c) => { try { return clamp((projeta(c.d, 1, zDe(c)).x / W - 0.5) 
 let vozPt = null, falaFila = [], falando = false, servidorFalaOk = location.protocol.startsWith('http');
 function pegaVoz() { try { const vs = speechSynthesis.getVoices(); vozPt = vs.find(v => /pt.BR/i.test(v.lang) && /google|natural|online/i.test(v.name)) || vs.find(v => /pt.BR/i.test(v.lang)) || vs.find(v => /^pt/i.test(v.lang)) || null; } catch (_) {} }
 try { pegaVoz(); speechSynthesis.onvoiceschanged = pegaVoz; } catch (_) {}
-function fala(txt, prio) { if (!VOZ) return; if (prio) { falaFila.unshift(txt); falaFila.length = Math.min(falaFila.length, 3); } else if (falaFila.length < 2) falaFila.push(txt); }
+function fala(txt, prio) { if (!VOZ) return; if (STREAMER && !prio) return; // com o streamer, quem comenta a corrida é ele
+  if (prio) { falaFila.unshift(txt); falaFila.length = Math.min(falaFila.length, 3); } else if (falaFila.length < 2) falaFila.push(txt); }
 function falaAparelho(txt) {
   if (!vozPt) return; try { const u = new SpeechSynthesisUtterance(txt); u.lang = 'pt-BR'; u.voice = vozPt; u.rate = 1.08; u.pitch = 1.1;
     falando = true; u.onend = u.onerror = () => { falando = false; }; speechSynthesis.speak(u); setTimeout(() => { falando = false; }, 8000); } catch (_) {}
@@ -257,7 +263,7 @@ function falaAparelho(txt) {
 // Só usa a voz natural do servidor (Antônio). Se ela falhar, o narrador fica calado:
 // nunca usa a voz robótica do computador/celular.
 function processaFala() {
-  if (!VOZ || falando || !falaFila.length || !location.protocol.startsWith('http') && !BASE.startsWith('http')) return;
+  if (!VOZ || falando || admFalando || !falaFila.length || !location.protocol.startsWith('http') && !BASE.startsWith('http')) return;
   const txt = falaFila.shift();
   falando = true; const au = new Audio(BASE + '/fala?v=pt-BR-AntonioNeural&t=' + encodeURIComponent(txt.slice(0, 180)));
   let ok = false; const fim = () => { if (!ok) { ok = true; falando = false; } };
@@ -286,7 +292,7 @@ setInterval(() => { if (musAudio) { const alvo = falando ? VOLUME * 0.35 : VOLUM
 //  CENA 3D
 // =====================================================================
 const scene = new THREE.Scene();
-const cam = new THREE.PerspectiveCamera(52, W / H, 0.1, 900);
+const cam = new THREE.PerspectiveCamera(52, W / HG, 0.1, 900);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 2.1));
 const sol = new THREE.DirectionalLight(0xffffff, 2.0); sol.position.set(40, 80, 30); scene.add(sol);
 const mundo = new THREE.Group(); scene.add(mundo);
@@ -450,7 +456,7 @@ function novoBoneco(k) {
   b.toca('idle', 1); mundo.add(root); mundo.add(sombra); return b;
 }
 function soltarBoneco(b) { mundo.remove(b.root); mundo.remove(b.sombra); (pool[b.k] = pool[b.k] || []).push(b); }
-function chave(p) { if (p.k3 && KITS[p.k3]) return p.k3; let h = 0; const id = String(p.id); for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return KEYS[Math.abs(h) % KEYS.length]; }
+function chave(p) { if (p.k3 && KITS[p.k3]) return p.k3; const lista = ADM ? KEYS.filter(k => k !== 't1') : KEYS; let h = 0; const id = String(p.id); for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0; return (lista.length ? lista : KEYS)[Math.abs(h) % (lista.length || KEYS.length)]; }
 
 // ---------------- partículas 3D (rastro do avanço, poeira, confete) ----------------
 const NP = 700, pPos = new Float32Array(NP * 3), pCor = new Float32Array(NP * 3), pVida = new Float32Array(NP), pVel = new Float32Array(NP * 3), pGrav = new Uint8Array(NP);
@@ -490,7 +496,10 @@ let fase = 'contagem', faseT = 0, rodada = 1, tempo = 0, lugar = 1, primeiroFim 
 let lider = null, liderDesde = 0, ultFalaLider = 0;
 const NPCS = [['Vizinha', '#ff7ac6', 't0'], ['Vizinho', '#3ec300', 't1'], ['Doutor', '#00a8e8', 't2'], ['Policial', '#c86bfa', 't6'], ['Vovó', '#ffb400', 't7']];
 
+// ninguém além de você pode se chamar "ADM DA LIVE"
+const semAdm = (n) => /adm\s*da\s*live/i.test(n) ? n.replace(/adm\s*da\s*live/ig, 'Fã do ADM') : n;
 function pessoa(id, nome, fotos) {
+  if (nome) nome = semAdm(String(nome));
   let p = conhecidos.get(id);
   if (!p) { const cor = CORES[conhecidos.size % CORES.length]; p = { id, nome: limpaNome(nome), cor, av: avatarLetra(limpaNome(nome), cor), temFoto: false }; conhecidos.set(id, p); }
   if (nome) p.nome = limpaNome(nome);
@@ -504,7 +513,7 @@ function novoCorredor(p, d) {
 }
 function npc(d) {
   const usados = new Set(corredores.filter(c => c.npc).map(c => c.p.id));
-  const n = NPCS.find(n => !usados.has('npc:' + n[0])) || NPCS[0], id = 'npc:' + n[0];
+  const opc = ADM ? NPCS.filter(n => n[2] !== 't1') : NPCS; const n = opc.find(n => !usados.has('npc:' + n[0])) || opc[0], id = 'npc:' + n[0];
   let p = conhecidos.get(id); if (!p) { p = { id, nome: n[0], cor: n[1], av: avatarLetra(n[0], n[1]), npc: true, k3: n[2] }; conhecidos.set(id, p); }
   return novoCorredor(p, d);
 }
@@ -515,7 +524,7 @@ function criaAdm() { if (!pAdm.av) pAdm.av = avatarLetra('ADM', '#ffd60a'); cons
 function montarLargada() {
   const agora = performance.now();
   corredores.forEach(c => { if (!c.npc && c.av > 0.5) c.p.pend = (c.p.pend || 0) + c.av; });
-  let humanos = corredores.filter(c => !c.npc && agora - c.ult < INATIVO).sort((a, b) => b.ult - a.ult).map(c => ({ p: c.p, ult: c.ult }));
+  let humanos = corredores.filter(c => !c.npc && !c.adm && agora - c.ult < INATIVO).sort((a, b) => b.ult - a.ult).map(c => ({ p: c.p, ult: c.ult }));
   while (humanos.length < MAXP && fila.length) { const t = fila.shift(); humanos.push({ p: t.p, ult: t.ult }); }
   humanos = humanos.slice(0, MAXP);
   corredores.slice().forEach(tirar); corredores = [];
@@ -542,7 +551,7 @@ function entrar(p, ativo) {
       if (fi >= 0) fila.splice(fi, 1);
       c = novoCorredor(p, pontoEntrada()); if (p.pend) { c.av = p.pend; p.pend = 0; }
       corredores.push(c); sfx.entra(panDe(c)); if (corredores.length < 30 || Math.random() < 0.3) fala(nomeFala(p.nome) + ' entrou na corrida!');
-      if (!p.npc) pedirDestaque(c, 'entrada');
+      if (!p.npc) { pedirDestaque(c, 'entrada'); if (STREAMER && tempo - ultEntrouAdm > 30) { ultEntrouAdm = tempo; eventoAdm('entrou', p.nome); } }
       const n = corredores.filter(c => c.npc); if (n.length && corredores.length > 6) tirar(n[0]);
       return c;
     }
@@ -555,6 +564,7 @@ function comentario(id, nome, fotos, texto) {
   const p = pessoa(id, nome, fotos), c = entrar(p, true);
   const t = String(texto || '').replace(/\s+/g, ' ').trim();
   if (c && t) c.fala = { txt: t.slice(0, 70), t: 0 };
+  if (t && STREAMER) { chatRecente.push({ nome: p.nome, texto: t.slice(0, 120), t: tempo }); if (chatRecente.length > 10) chatRecente.shift(); }
 }
 function avancar(c, metros, rosa) {
   c.av += metros;
@@ -577,6 +587,7 @@ function presente(id, nome, fotos, qtd, diamantes) {
   const c = entrar(p, true);
   if (c) { c.coroa = c.coroa || 0.01; avancar(c, AV_ROSA * rosas, true); pedirDestaque(c, 'presente'); } else p.pend = (p.pend || 0) + AV_ROSA * rosas;
   if (momentos.length < 6 && !momentos.some(m => m.p === p)) momentos.push({ p, t: 0 });
+  eventoAdm('presente', p.nome);
 }
 function coracoes(n) {
   sfx.coracao();
@@ -627,7 +638,7 @@ if (TESTE) addEventListener('keydown', (e) => {
   if (k === 'e') demoChega(); if (k === 'c') demoComenta(); if (k === 'l') demoCurte(50); if (k === 'r') demoRosa(1); if (k === 'g') demoRosa(20);
   if (k === 'v') { VOZ = !VOZ; status('Narrador ' + (VOZ ? 'ligado' : 'desligado')); try { speechSynthesis.cancel(); } catch (_) {} }
 });
-window.__corrida = { sprintAdm, dancarAdm, get dancas() { return dancasAdm; }, admCtrl(jx, jz, f) { remoto.jx = jx; remoto.jz = jz; remoto.f = f; remoto.t = performance.now() + 1e6; }, get adm() { const c = corredores.find(c => c.adm); return c && { d: +c.d.toFixed(1), z: +c.zLivre.toFixed(1), voo: +c.voo.toFixed(2), anim: c.b && c.b.nome, danca: c.dancando }; }, mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
+window.__corrida = { get legenda() { return legenda; }, falarTeste(t) { admFala({ tipo: t || 'pronta' }); }, sprintAdm, dancarAdm, get dancas() { return dancasAdm; }, admCtrl(jx, jz, f) { remoto.jx = jx; remoto.jz = jz; remoto.f = f; remoto.t = performance.now() + 1e6; }, get adm() { const c = corredores.find(c => c.adm); return c && { d: +c.d.toFixed(1), z: +c.zLivre.toFixed(1), voo: +c.voo.toFixed(2), anim: c.b && c.b.nome, danca: c.dancando }; }, mostraKits() { fase = 'contagem'; faseT = 0.7; corredores.slice(0, KEYS.length).forEach((c, i) => { if (c.b) soltarBoneco(c.b); c.b = null; c.p = { ...c.p, k3: KEYS[i], nome: KEYS[i], npc: true }; c.lane = i; c.d = 0; }); return KEYS; }, async gravarSom(nome) { const velho = [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG]; gravando = true; ultEntraSom = ultCoracao = ultPulo = -1; AC = new OfflineAudioContext(2, 44100 * 5, 44100); montarAudio(); torcidaG.gain.value = nome === 'torcida' ? 0.3 : 0; if (nome === 'grito') grito(1.4); else if (nome !== 'torcida') sfx[nome](0.3, 1); const buf = await AC.startRendering(); [AC, mestre, sfxBus, ambBus, ambFiltro, eco, ruidoBuf, torcidaG] = velho; gravando = false; const d = buf.getChannelData(0); let pk = 0, ss = 0; for (const v of d) { pk = Math.max(pk, Math.abs(v)); ss += v * v; } const ch = [0, 1].map(c => Array.from(buf.getChannelData(c))); return { pk: +pk.toFixed(3), rms: +Math.sqrt(ss / d.length).toFixed(4), wav: ch }; }, pararDemo() { demoTimers.forEach(clearInterval); }, chega(n) { chegou('t' + n, n, null); }, get destaque() { return destaque && { tipo: destaque.tipo, t: +destaque.t.toFixed(1), nome: destaque.c.p.nome }; }, fora() { let n = 0; for (const c of corredores) { if (fase === 'podio' && !c.podio) continue; for (const y of [0, 2]) { const q = projeta(c.d, y, raiaZ(c.lane) + c.zOff); if (!q.ok || q.x < 0 || q.x > W || q.y < 0 || q.y > H) { n++; break; } } } return n; }, espalha() { corredores.forEach((c, i) => c.d += i * 3); }, pular(m) { corredores.forEach(c => c.d += m); }, get cam() { return { p: cam.position.toArray().map(v=>+v.toFixed(1)), alvo: +camAlvoX.toFixed(1), ang: camAng }; }, forcaCiclo(t) { camCiclo = t; }, demoRosa, demoComenta, demoCurte, get corredores() { return corredores; }, get fase() { return fase; }, get camModo() { return camModo; } };
 
 // limpeza: quem fica 30 s sem interagir sai (o TikTok não avisa quem saiu da live)
 setInterval(() => {
@@ -779,7 +790,7 @@ function atualizar(dt) {
       if (c.fin === 1) {
         primeiroFim = tempo; sfx.vitoria();
         if (!c.npc) vitorias.set(c.p.id, (vitorias.get(c.p.id) || 0) + 1);
-        fala(c.adm ? 'O ADM da live venceu a corrida! Quero ver vocês me alcançarem!' : nomeFala(c.p.nome) + ' venceu a corrida!', true);
+        if (STREAMER && ADM) eventoAdm(c.adm ? 'venceu' : 'perdeu', c.p.nome); else fala(c.adm ? 'O ADM da live venceu a corrida! Quero ver vocês me alcançarem!' : nomeFala(c.p.nome) + ' venceu a corrida!', true);
         for (let i = 0; i < 120; i++) solta(L, 1 + Math.random() * 3, (Math.random() - 0.5) * LARG_PISTA, (Math.random() - 0.5) * 4, 3 + Math.random() * 5, (Math.random() - 0.5) * 4, CORES[i % CORES.length], 2.5, true);
       }
     }
@@ -809,6 +820,13 @@ function atualizar(dt) {
     }
     obst = obst.filter(o => { if (o.d < camAlvoX - 60) { obstGrupo.remove(o.obj); return false; } return true; });
     const lid = corredores.slice().sort((a, b) => b.d - a.d)[0];
+    // o streamer reage quando assume a liderança ou quando alguém passa ele
+    if (STREAMER && ADM && lid && top > 15 && top < L - 15) {
+      const lidera = !!lid.adm;
+      if (lidera && !admLiderava && tempo - ultLideraAdm > 20) { ultLideraAdm = tempo; eventoAdm('lidera'); }
+      if (!lidera && admLiderava) eventoAdm('passou', lid.p.nome);
+      admLiderava = lidera;
+    }
     if (lid && lid !== lider) { lider = lid; liderDesde = tempo; }
     if (lider && tempo - liderDesde > 1.5 && tempo - ultFalaLider > 10 && top > 30 && top < L - 20 && lider._anun !== rodada) { ultFalaLider = tempo; lider._anun = rodada; fala(nomeFala(lider.p.nome) + ' está na frente!'); }
     const fins = corredores.filter(c => c.fin).length;
@@ -823,7 +841,7 @@ function atualizar(dt) {
     rodada++; temaIdx++; aplicarTema(); fase = 'contagem'; faseT = 0; montarLargada(); camAlvoX = -2;
   }
   // momentos (agradecimento)
-  if (momentos.length) { const m = momentos[0]; if (m.t === 0) { fala('Valeu, ' + nomeFala(m.p.nome) + '!', true); sfx.fogos((Math.random() - 0.5) * 0.8); } m.t += dt; if (Math.random() < dt * 4) { const fx = 80 + Math.random() * 380; fogos(fx, 90 + Math.random() * 220); if (Math.random() < 0.4) sfx.fogos((fx / W - 0.5) * 1.4); } if (m.t > 3.5) momentos.shift(); }
+  if (momentos.length) { const m = momentos[0]; if (m.t === 0) { fala('Valeu, ' + nomeFala(m.p.nome) + '!', true); sfx.fogos((Math.random() - 0.5) * 0.8); } m.t += dt; if (Math.random() < dt * 4) { const fx = 80 + Math.random() * 380; fogos(fx, TOPO + 90 + Math.random() * 200); if (Math.random() < 0.4) sfx.fogos((fx / W - 0.5) * 1.4); } if (m.t > 3.5) momentos.shift(); }
   for (const p of parts) { p.vida -= dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.tp === 'faisca') p.vy += 380 * dt; if (p.tp === 'coracao') p.vx += Math.sin(p.vida * 5) * 8; }
   parts = parts.filter(p => p.vida > 0); if (parts.length > 400) parts.splice(0, parts.length - 400);
   atualizaParticulas(dt);
@@ -840,7 +858,7 @@ function fogos(x, y) { const cor = CORES[(Math.random() * CORES.length) | 0]; fo
 // Destaque: quando chega rosa, aproxima de quem mandou por ~3 s e volta.
 const TAN_V = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)), TAN_H = TAN_V * cam.aspect;
 const _f = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3(), _q = new THREE.Vector3();
-let destaque = null, ultEntradaZoom = -99;
+let destaque = null, ultEntradaZoom = -99, ultEntrouAdm = -99, admLiderava = false, ultLideraAdm = -99;
 const filaDestaque = [];
 // Destaques da câmera:
 //  - entrada: zoom rápido (~2,4 s) em quem acabou de entrar (no máximo 1 a cada 4 s)
@@ -980,14 +998,14 @@ function desenhar3D(dt) {
 const anelAdm = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.6, 32), new THREE.MeshBasicMaterial({ color: 0xffd60a, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
 anelAdm.rotation.x = -Math.PI / 2; anelAdm.visible = false; scene.add(anelAdm);
 function aneisAdm(c, x, z, y) { anelAdm.visible = true; anelAdm.position.set(x, 0.05, z); anelAdm.scale.setScalar(1 + 0.08 * Math.sin(tempo * 6) + c.voo * 0.3); anelAdm.material.opacity = 0.85 - c.voo * 0.25; }
-function projeta(x, y, z) { _v.set(x, y, z).project(cam); return { x: (_v.x + 1) / 2 * W, y: (1 - _v.y) / 2 * H, ok: _v.z < 1 && _v.z > -1 }; }
+function projeta(x, y, z) { _v.set(x, y, z).project(cam); return { x: (_v.x + 1) / 2 * W, y: TOPO + (1 - _v.y) / 2 * HG, ok: _v.z < 1 && _v.z > -1 }; }
 
 function desenharRotulos() {
   const lista = [];
   for (const c of corredores) {
     if (!c.b || !c.b.root.visible || c._sx === undefined) continue;
     const dist = cam.position.distanceTo(_v.set(c._sx, c._sy + 1.8, c._sz));
-    const p = projeta(c._sx, c._sy + ALTURA * 1.12, c._sz); if (!p.ok || p.x < -60 || p.x > W + 60 || p.y < -60 || p.y > H + 40) continue;
+    const p = projeta(c._sx, c._sy + ALTURA * 1.12, c._sz); if (!p.ok || p.x < -60 || p.x > W + 60 || p.y < TOPO - 20 || p.y > H + 40) continue;
     lista.push({ c, p, dist });
   }
   lista.sort((a, b) => b.dist - a.dist);
@@ -1023,7 +1041,7 @@ function balao(x, y, txt, t, k) {
   const fs = clamp(Math.round(13 * Math.max(0.8, k)), 11, 16);
   g.save(); g.globalAlpha = clamp(a, 0, 1); g.font = `600 ${fs}px system-ui,sans-serif`;
   const ls = quebra(txt, 160), lw = Math.max(...ls.map(l => g.measureText(l).width)) + 18, lh = ls.length * fs * 1.25 + 12;
-  const bx = clamp(x - lw / 2, 4, W - lw - 4), by = y - lh - 8;
+  const bx = clamp(x - lw / 2, 4, W - lw - 4), by = Math.max(TOPO + 4, y - lh - 8);
   g.fillStyle = '#ffffff'; g.strokeStyle = 'rgba(0,0,0,.25)'; g.lineWidth = 1.5; rr(bx, by, lw, lh, 12); g.fill(); g.stroke();
   g.beginPath(); g.moveTo(x - 6, by + lh - 1); g.lineTo(x + 6, by + lh - 1); g.lineTo(x, by + lh + 8); g.closePath(); g.fill();
   g.fillStyle = '#222'; g.textAlign = 'center'; g.textBaseline = 'top';
@@ -1031,7 +1049,7 @@ function balao(x, y, txt, t, k) {
   g.restore();
 }
 function desenharHUD() {
-  const x0 = 44, x1 = 482, y = 40;
+  const x0 = 44, x1 = 482, y = TOPO + 40;
   g.fillStyle = 'rgba(0,0,0,.35)'; rr(x0 - 14, y - 26, x1 - x0 + 46, 52, 18); g.fill();
   g.fillStyle = 'rgba(255,255,255,.35)'; rr(x0, y - 4, x1 - x0, 8, 4); g.fill();
   const prog = (d) => x0 + clamp(d / L, 0, 1) * (x1 - x0);
@@ -1042,7 +1060,7 @@ function desenharHUD() {
   g.font = 'bold 13px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
   const extra = fila.length ? ' · +' + fila.length + ' esperando' : '';
   const lbl = 'Corrida ' + rodada + ' · ' + tema().nome + ' · ' + corredores.filter(c => !c.npc).length + ' correndo' + extra; const tw = g.measureText(lbl).width + 18;
-  g.fillStyle = 'rgba(0,0,0,.4)'; rr(30, 72, tw, 22, 11); g.fill(); g.fillStyle = '#fff'; g.fillText(lbl, 39, 84);
+  g.fillStyle = 'rgba(0,0,0,.4)'; rr(30, TOPO + 72, tw, 22, 11); g.fill(); g.fillStyle = '#fff'; g.fillText(lbl, 39, TOPO + 84);
 }
 // legenda no estilo "Desejos dos espectadores": fundo transparente, ícone + ação
 function desenharLegenda() {
@@ -1068,25 +1086,25 @@ function desenharLegenda() {
 function desenharContagem() {
   if (fase !== 'contagem') return;
   const n = Math.ceil(3 - faseT), txt = faseT < 0.6 ? tema().nome + '!' : n >= 1 ? String(n) : 'JÁ!', f = faseT % 1, s = 1 + (1 - f) * 0.5;
-  g.save(); g.translate(W / 2, 300); g.scale(s, s); g.font = 'bold 84px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.save(); g.translate(W / 2, TOPO + HG * 0.3); g.scale(s, s); g.font = 'bold 84px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
   g.lineWidth = 10; g.strokeStyle = 'rgba(0,0,0,.5)'; g.strokeText(txt, 0, 0); g.fillStyle = '#fff'; g.fillText(txt, 0, 0); g.restore();
 }
 function desenharPodio() {
   if (fase !== 'podio' || !podio[0]) return;
   const e = clamp(faseT * 2, 0, 1), c = podio[0];
   g.save(); g.globalAlpha = e; g.font = 'bold 30px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-  const txt = '🏆 ' + c.p.nome + ' venceu!'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, W / 2, 150); g.fillStyle = '#ffd60a'; g.fillText(txt, W / 2, 150); g.restore();
-  if (Math.random() < 0.35) parts.push({ tp: 'faisca', x: Math.random() * W, y: 120, vx: (Math.random() - 0.5) * 60, vy: 20, vida: 3, max: 3, cor: CORES[(Math.random() * CORES.length) | 0], s: 4 });
+  const txt = '🏆 ' + c.p.nome + ' venceu!'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, W / 2, TOPO + 130); g.fillStyle = '#ffd60a'; g.fillText(txt, W / 2, TOPO + 130); g.restore();
+  if (Math.random() < 0.35) parts.push({ tp: 'faisca', x: Math.random() * W, y: TOPO + 110, vx: (Math.random() - 0.5) * 60, vy: 20, vida: 3, max: 3, cor: CORES[(Math.random() * CORES.length) | 0], s: 4 });
 }
 function desenharMomento() {
   if (!momentos.length) return;
   const m = momentos[0], t = m.t, e = t < 0.4 ? t / 0.4 : t > 3 ? (3.5 - t) / 0.5 : 1;
   if ((destaque && destaque.tipo === 'presente') || fase === 'podio') { // no zoom do presente e no pódio: só a faixa em cima, sem tampar ninguém
     g.save(); g.globalAlpha = clamp(e, 0, 1); g.font = 'bold 30px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const txt = 'Valeu, ' + m.p.nome + '!'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, W / 2, fase === 'podio' ? 200 : 140); g.fillStyle = '#ffd60a'; g.fillText(txt, W / 2, fase === 'podio' ? 200 : 140); g.restore(); return;
+    const txt = 'Valeu, ' + m.p.nome + '!'; g.lineWidth = 7; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(txt, W / 2, TOPO + (fase === 'podio' ? 175 : 125)); g.fillStyle = '#ffd60a'; g.fillText(txt, W / 2, TOPO + (fase === 'podio' ? 175 : 125)); g.restore(); return;
   }
   const s = 0.6 + 0.4 * Math.sin(Math.min(1, e) * Math.PI / 2);
-  g.save(); g.globalAlpha = clamp(e, 0, 1); g.translate(W / 2, 250); g.scale(s, s);
+  g.save(); g.globalAlpha = clamp(e, 0, 1); g.translate(W / 2, TOPO + HG * 0.27); g.scale(s, s);
   g.save(); g.rotate(t * 0.8); g.fillStyle = 'rgba(255,214,10,.35)'; for (let k = 0; k < 12; k++) { g.rotate(Math.PI / 6); g.beginPath(); g.moveTo(0, 0); g.lineTo(-16, -150); g.lineTo(16, -150); g.fill(); } g.restore();
   g.fillStyle = '#ffd60a'; g.beginPath(); g.arc(0, 0, 72, 0, 7); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(0, 0, 66, 0, 7); g.fill();
   g.drawImage(m.p.av, -62, -62, 124, 124);
@@ -1106,10 +1124,123 @@ function carregando() {
   g.font = 'bold 26px system-ui,sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff';
   g.fillText('Chamando a turma' + '.'.repeat(1 + ((tempo * 2) | 0) % 3), W / 2, H / 2);
 }
+// =====================================================================
+//  STREAMER "ADM DA LIVE": respira, pisca e conversa com o chat (IA + voz do Fish)
+// =====================================================================
+const imgAberto = new Image(), imgFechado = new Image();
+if (STREAMER) { imgAberto.src = './c3d/streamer_aberto.jpg'; imgFechado.src = './c3d/streamer_fechado.jpg'; }
+let admFalando = false, ultFalaAdm = -99, ultRespChat = -99, legenda = null, piscaAte = 0, proxPisca = 2500, admServ = { ia: false, fish: false }, admOcupado = false;
+const filaAdm = [], chatRecente = [];
+if (STREAMER && !DEMO) fetch(BASE + '/adm/status').then(r => r.json()).then(j => { admServ = j; }).catch(() => {});
+const PRONTAS = {
+  parado: ['E aí, chat! Alguém aí acha que me alcança nessa corrida?', 'Tô sentindo um cheiro de derrota... e não é a minha não!', 'Bora, chat, cadê a competição? Tô correndo sozinho aqui!', 'Comenta aí quem vai tentar me passar nessa corrida!', 'Mano, essa pista é minha, vocês só tão de visita!', 'Quem acha que ganha do ADM manda um comentário aí!', 'Tep tep na telinha, chat, bora dar energia pra essa corrida!'],
+  comentario: ['Opa, {n}! Chegou na hora certa pra perder pra mim!', 'Falou, {n}! Vem tranquilo que hoje é dia do ADM!', '{n}, tô de olho em você, hein!'],
+  presente: ['Que isso, {n}! Disparou na corrida! Mas eu te pego, hein!', 'Valeu, {n}! Voou na pista, mas não se acostuma não!'],
+  entrou: ['Chegou o {n}! Seja bem-vindo à corrida que eu vou ganhar!', 'Olha o {n} chegando! Bem-vindo, mas a vitória é minha!'],
+  passou: ['Ei, ei! {n} me passou?! Isso não vai ficar assim não!', 'Não acredito, {n}! Volta aqui!'],
+  lidera: ['Ninguém segura o ADM! Tô na frente, chat!', 'Primeiro lugar é meu, galera! Vem me pegar!'],
+  venceu: ['É campeão! O ADM venceu de novo, chat! Quem tem coragem na próxima?', 'Ganhei! Tava fácil demais, bora pra próxima!'],
+  perdeu: ['Parabéns, {n}! Dessa vez você ganhou, mas na próxima eu me vingo!', '{n} venceu?! Tá bom, tá bom... revanche agora!'],
+};
+const sorteia = (a) => a[(Math.random() * a.length) | 0];
+function situacao() {
+  const ord = corredores.filter(c => !c.fin).sort((a, b) => b.d - a.d), adm = corredores.find(c => c.adm), lid = ord[0];
+  let t = `Situação da corrida: ${corredores.filter(c => !c.npc && !c.adm).length} espectadores correndo, faltam ${Math.max(0, Math.round(L - (lid ? lid.d : 0)))} metros para a chegada.`;
+  if (lid) t += ` Quem está na frente: ${lid.adm ? 'VOCÊ (o ADM)' : lid.p.nome}.`;
+  if (adm) t += ` Você (ADM) está em ${ord.indexOf(adm) + 1}º lugar.`;
+  return t;
+}
+function eventoAdm(tipo, nome, extra) { // fila com prioridade: presente > passou/venceu/perdeu > lidera > entrou
+  if (!STREAMER) return;
+  const prio = { presente: 5, venceu: 5, perdeu: 5, passou: 4, lidera: 3, entrou: 1 }[tipo] || 1;
+  if (tipo === 'entrou' && filaAdm.some(e => e.tipo === 'entrou')) return;
+  filaAdm.push({ tipo, nome, extra, prio, t: tempo }); filaAdm.sort((a, b) => b.prio - a.prio); filaAdm.length = Math.min(filaAdm.length, 4);
+}
+function pedidoDe(e) {
+  const n = e.nome || '', sit = situacao();
+  switch (e.tipo) {
+    case 'comentario': return `Na live, ${n} comentou: "${e.extra}". ${sit} Responda ${n} de um jeito zoeiro, puxando para a corrida.`;
+    case 'presente': return `${n} acabou de mandar um presente e o corredor dele disparou na pista. ${sit} Agradeça ${n} rapidinho, surpreso, e provoque dizendo que vai alcançar. Não peça mais presentes.`;
+    case 'entrou': return `${n} acabou de entrar na live e já está na corrida. ${sit} Dê boas-vindas desafiando ${n}.`;
+    case 'passou': return `${n} acabou de te ultrapassar na corrida! ${sit} Reaja indignado e engraçado.`;
+    case 'lidera': return `Você acabou de assumir o primeiro lugar. ${sit} Comemore provocando o chat.`;
+    case 'venceu': return `Você venceu a corrida! Comemore muito e desafie o chat para a próxima.`;
+    case 'perdeu': return `${n} venceu a corrida e você não. Parabenize ${n} e prometa revanche, zoeiro.`;
+    default: return `${sit} Ninguém comentou faz um tempo. Puxe assunto com o chat provocando sobre a corrida.`;
+  }
+}
+async function admFala(e) {
+  admOcupado = true;
+  let texto = '';
+  try {
+    if (admServ.ia && e.tipo !== 'pronta') {
+      const r = await fetch(BASE + '/adm/falar', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify({ pedido: pedidoDe(e) }) });
+      texto = (await r.json()).texto || '';
+    }
+  } catch (_) {}
+  if (!texto) texto = sorteia(PRONTAS[e.tipo] || PRONTAS.parado).replace(/\{n\}/g, e.nome || 'parça');
+  texto = texto.slice(0, 200);
+  if (!VOZ) { legenda = { txt: texto, t: 0, dur: 4 }; ultFalaAdm = tempo; admOcupado = false; return; }
+  const au = new Audio(BASE + '/adm/voz?t=' + encodeURIComponent(texto));
+  let acabou = false;
+  const fim = () => { if (acabou) return; acabou = true; admFalando = false; admOcupado = false; ultFalaAdm = tempo; if (legenda) legenda.dur = Math.min(legenda.dur, legenda.t + 1.2); };
+  au.onplaying = () => { admFalando = true; legenda = { txt: texto, t: 0, dur: Math.max(3, (au.duration || 5) + 1) }; };
+  au.onended = fim; au.onerror = () => { legenda = { txt: texto, t: 0, dur: 4 }; fim(); };
+  setTimeout(() => { if (!admFalando && !acabou) { legenda = { txt: texto, t: 0, dur: 4 }; fim(); } }, 15000);
+  setTimeout(fim, 30000);
+  try { await au.play(); } catch (_) { legenda = { txt: texto, t: 0, dur: 4 }; fim(); }
+}
+function atualizarStreamer(dt) {
+  if (!STREAMER) return;
+  const agora = performance.now();
+  if (agora > proxPisca) { piscaAte = agora + 120; proxPisca = agora + 2200 + Math.random() * 4200; if (Math.random() < 0.18) proxPisca = agora + 320; }
+  if (legenda) { legenda.t += dt; if (legenda.t > legenda.dur + 0.5) legenda = null; }
+  if (admOcupado || admFalando || falando || !pronto3D) return;
+  if (tempo - ultFalaAdm < 6) return;
+  // eventos antigos perdem a graça
+  for (let i = filaAdm.length - 1; i >= 0; i--) if (tempo - filaAdm[i].t > 25) filaAdm.splice(i, 1);
+  if (filaAdm.length) return void admFala(filaAdm.shift());
+  const novo = chatRecente.filter(c => !c.resp && tempo - c.t < 25).pop();
+  if (novo && tempo - ultRespChat > 8) { novo.resp = true; ultRespChat = tempo; return void admFala({ tipo: 'comentario', nome: novo.nome, extra: novo.texto }); }
+  if (tempo - ultFalaAdm > 24) admFala({ tipo: 'pronta' });
+}
+function quebraTxt(txt, max) { const ps = txt.split(' '), ls = []; let l = ''; for (const w of ps) { const t = l ? l + ' ' + w : w; if (g.measureText(t).width > max && l) { ls.push(l); l = w; } else l = t; } if (l) ls.push(l); return ls; }
+function desenharStreamer() {
+  if (!STREAMER) return;
+  g.save(); g.beginPath(); g.rect(0, 0, W, TOPO); g.clip();
+  g.fillStyle = '#0b0b2a'; g.fillRect(0, 0, W, TOPO);
+  const img = performance.now() < piscaAte && imgFechado.complete && imgFechado.naturalWidth ? imgFechado : imgAberto;
+  if (img.complete && img.naturalWidth) {
+    const resp = Math.sin(tempo * 1.6), fal = admFalando ? Math.sin(tempo * 6.5) : 0;
+    const k = W / img.naturalWidth * 1.08, iw = img.naturalWidth * k, ih = img.naturalHeight * k;
+    // respiração: o peito sobe e desce devagar (escala um pouco maior na vertical), e ao falar a cabeça balança de leve
+    const base = TOPO + ih * 0.35 + resp * 1.5;
+    g.save(); g.translate(W / 2, base); g.rotate(fal * 0.008); g.scale(1 + resp * 0.004, 1 + resp * 0.009 + Math.abs(fal) * 0.004);
+    g.drawImage(img, -iw / 2, -ih, iw, ih); g.restore();
+  }
+  // placa com o nome
+  g.font = 'bold 15px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  const tag = '👑 ADM DA LIVE', tw = g.measureText(tag).width + 20;
+  g.fillStyle = 'rgba(0,0,0,.55)'; rr(12, 12, tw, 28, 14); g.fill(); g.fillStyle = '#ffd60a'; g.fillText(tag, 22, 27);
+  if (admFalando) { g.fillStyle = '#ff2e63'; g.beginPath(); g.arc(12 + tw + 12, 26, 5 + Math.abs(Math.sin(tempo * 8)) * 2, 0, 7); g.fill(); }
+  // legenda do que ele está falando
+  if (legenda) {
+    const a = clamp(Math.min(legenda.t / 0.25, (legenda.dur + 0.5 - legenda.t) / 0.4), 0, 1);
+    g.globalAlpha = a; g.font = '700 16px system-ui,sans-serif';
+    const ls = quebraTxt(legenda.txt, W - 70).slice(0, 3), lh = 21, hh = ls.length * lh + 16, yy = TOPO - hh - 12;
+    g.fillStyle = 'rgba(0,0,0,.62)'; rr(18, yy, W - 36, hh, 14); g.fill();
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'top'; ls.forEach((l, i) => g.fillText(l, W / 2, yy + 8 + i * lh));
+    g.globalAlpha = 1;
+  }
+  g.restore();
+  // faixa brilhante separando o streamer do jogo
+  const gr = g.createLinearGradient(0, 0, W, 0); gr.addColorStop(0, '#5b7cfa'); gr.addColorStop(0.5, '#c86bfa'); gr.addColorStop(1, '#5b7cfa');
+  g.fillStyle = gr; g.fillRect(0, TOPO - 3, W, 3);
+}
 function desenharUI() {
   g.clearRect(0, 0, W, H);
   if (!pronto3D) { carregando(); return; }
-  desenharRotulos(); desenharHUD(); desenharLegenda(); desenharParts2D(); desenharContagem(); desenharPodio(); desenharMomento();
+  desenharStreamer(); desenharRotulos(); desenharHUD(); desenharLegenda(); desenharParts2D(); desenharContagem(); desenharPodio(); desenharMomento();
 }
 
 // =====================================================================
@@ -1179,7 +1310,7 @@ function loop(t) {
   // se estiver travando (menos de ~20 quadros/s por alguns segundos), baixa a qualidade sozinho
   if (pronto3D) { mediaQ += (dtReal - mediaQ) * 0.05; checaT += dtReal;
     if (checaT > 5 && mediaQ > 1 / 20 && nivelLeve < 3) { nivelLeve++; checaT = 0; ajustar(); status('Modo leve ' + nivelLeve + ' ativado para não travar'); } }
-  if (pronto3D) { const dts = dt * (emCameraLenta() ? 0.3 : 1); atualizar(dts); atualizarCamera(dt); atualizarRaio(dt); atualizarSom(dt); desenhar3D(dts); } else tempo += dt;
+  if (pronto3D) { const dts = dt * (emCameraLenta() ? 0.3 : 1); atualizar(dts); atualizarCamera(dt); atualizarRaio(dt); atualizarSom(dt); atualizarStreamer(dt); desenhar3D(dts); } else tempo += dt;
   desenharUI();
 }
 requestAnimationFrame(loop);

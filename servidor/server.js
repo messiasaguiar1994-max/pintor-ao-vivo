@@ -17,7 +17,7 @@ const CHAVE_EULER = process.env.EULER_API_KEY || '';
 const LIMITE_GIGANTE = 5; // 5 diamantes ou mais = foto gigante
 const GIGANTES = new Set(['5487']); // 5487 = finger heart
 const COOLDOWN_COMENTARIO = 120000; // 1 foto por pessoa a cada 2 minutos de comentario
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, OPTIONS' };
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS' };
 const salas = new Map();
 
 process.on('uncaughtException', (e) => console.error('Erro:', (e && e.message) || e));
@@ -222,6 +222,42 @@ async function voz(res, txt, v) {
   } catch { res.writeHead(404, CORS); res.end(); }
 }
 
+// ===================== STREAMER "ADM DA LIVE" da Corrida =====================
+// Fala com o chat usando a SUA chave da OpenAI e a voz do Fish Audio (variáveis no Render ou na Central do PC):
+//   OPENAI_API_KEY, FISH_API_KEY, FISH_VOICE_ID   (opcional: OPENAI_MODEL, FISH_MODEL)
+// Sem chave da OpenAI ele usa frases prontas; sem Fish ele usa a voz grátis do Edge (Antônio).
+const OPENAI_API_KEY = process.env.OPENAI_API_KEY || '', OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4o-mini';
+const FISH_API_KEY = process.env.FISH_API_KEY || '', FISH_VOICE_ID = process.env.FISH_VOICE_ID || '', FISH_MODEL = process.env.FISH_MODEL || 's2.1-pro-free';
+const PERSONA_ADM = `Você é o "ADM DA LIVE", um streamer gamer brasileiro jovem, de boné e balaclava preta, fazendo live no TikTok.
+Você está JOGANDO a Corrida Maluca CONTRA o chat: você controla o seu corredor e os espectadores correm com os deles.
+Jeito: muito zoeiro, provocador e cheio de energia, mas sempre amigável e respeitoso. Fala como streamer brasileiro (gírias leves: "mano", "parça", "bora", "tá maluco", "vem tranquilo").
+Provoca o chat dizendo que ninguém te alcança, comemora quando está na frente, finge indignação quando alguém te passa, desafia quem acabou de chegar.
+REGRAS: no máximo 2 frases curtas (até 25 palavras no total). Chame a pessoa pelo nome quando responder alguém.
+NUNCA peça presentes, rosas, moedas, curtidas, likes, compartilhamentos nem para seguir. Sem palavrão, sem ofensa, sem política, religião ou assuntos sensíveis. Não use emojis nem hashtags.`;
+async function iaAdm(pedido) {
+  if (!OPENAI_API_KEY) return '';
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', { method: 'POST', signal: AbortSignal.timeout(12000),
+      headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: OPENAI_MODEL, max_tokens: 90, temperature: 0.95, messages: [{ role: 'system', content: PERSONA_ADM }, { role: 'user', content: String(pedido).slice(0, 900) }] }) });
+    if (!r.ok) throw new Error('OpenAI ' + r.status);
+    const j = await r.json(); return String(j.choices?.[0]?.message?.content || '').replace(/^["']|["']$/g, '').trim();
+  } catch (e) { console.error('[adm] IA:', e.message); return ''; }
+}
+const limpaVoz = (t) => String(t || '').replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '').replace(/\b(k{3,}|(ha){2,}h?|(rs){2,})\b/gi, '').replace(/\.{2,}|…/g, ',').replace(/([!?])[!?]+/g, '$1').replace(/[~*_#"“”]/g, '').replace(/\s{2,}/g, ' ').trim();
+async function vozFish(texto) {
+  if (!FISH_API_KEY || !FISH_VOICE_ID) return null;
+  try {
+    const r = await fetch('https://api.fish.audio/v1/tts', { method: 'POST', signal: AbortSignal.timeout(30000),
+      headers: { Authorization: `Bearer ${FISH_API_KEY}`, 'Content-Type': 'application/json', model: FISH_MODEL },
+      body: JSON.stringify({ text: '[excited] ' + limpaVoz(texto), reference_id: FISH_VOICE_ID, format: 'mp3', mp3_bitrate: 64, latency: 'balanced', normalize: true }) });
+    if (!r.ok) throw new Error('Fish ' + r.status + ' ' + (await r.text()).slice(0, 120));
+    const buf = Buffer.from(await r.arrayBuffer()); return buf.length > 500 ? buf : null;
+  } catch (e) { console.error('[adm] Fish:', e.message); return null; }
+}
+const vozesAdm = new Map();
+function corpoJson(req) { return new Promise((ok) => { let d = ''; req.on('data', (c) => { d += c; if (d.length > 8000) req.destroy(); }); req.on('end', () => { try { ok(JSON.parse(d || '{}')); } catch { ok({}); } }); }); }
+
 http.createServer((req, res) => {
   let u; try { u = new URL(req.url, 'http://x'); } catch { res.writeHead(400); return res.end(); }
   const r = u.pathname;
@@ -241,6 +277,21 @@ http.createServer((req, res) => {
     if (s) { for (const c of s.clientes) if (c._corrida) jogos++; s.emitCorrida({ tipo: 'adm', jx: num('jx'), jz: num('jz'), f: num('f') > 0 ? 1 : 0, sp: num('sp') > 0 ? 1 : 0, dz: num('dz') > 0 ? 1 : 0 }); }
     res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS });
     return res.end(JSON.stringify({ ok: true, jogos }));
+  }
+  if (r === '/adm/status') { res.writeHead(200, { 'Content-Type': 'application/json', ...CORS }); return res.end(JSON.stringify({ ia: !!OPENAI_API_KEY, fish: !!(FISH_API_KEY && FISH_VOICE_ID) })); }
+  if (r === '/adm/falar' && req.method === 'POST') { // texto da fala (IA)
+    return corpoJson(req).then(async (b) => { const texto = await iaAdm(b.pedido || ''); res.writeHead(200, { 'Content-Type': 'application/json', ...CORS }); res.end(JSON.stringify({ texto })); });
+  }
+  if (r === '/adm/voz') { // áudio da fala: Fish (sua voz) ou, sem chave, a voz grátis do Edge
+    const t = String(u.searchParams.get('t') || '').slice(0, 220).trim();
+    if (!t) { res.writeHead(404, CORS); return res.end(); }
+    return (async () => {
+      let buf = vozesAdm.get(t);
+      if (!buf) { buf = await vozFish(t); if (!buf) { try { buf = await edge(limpaVoz(t), 'pt-BR-AntonioNeural', '+0%', '+8%'); } catch { buf = null; } }
+        if (buf) { if (vozesAdm.size > 150) vozesAdm.clear(); vozesAdm.set(t, buf); } }
+      if (!buf) { res.writeHead(404, CORS); return res.end(); }
+      res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'max-age=3600', ...CORS }); res.end(buf);
+    })();
   }
   if (r === '/fala') return voz(res, u.searchParams.get('t'), u.searchParams.get('v'));
   if (r === '/events') {
