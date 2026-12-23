@@ -667,6 +667,45 @@ function lerControle() {
   jx += toqueAdm.jx; jz += toqueAdm.jz; f = f || toqueAdm.f;
   if (performance.now() - remoto.t < 700) { jx += remoto.jx; jz += remoto.jz; f = f || remoto.f; }
   ctrl.jx = clamp(jx, -1, 1); ctrl.jz = clamp(jz, -1, 1); ctrl.f = f;
+  if (Math.abs(ctrl.jx) > 0.15 || Math.abs(ctrl.jz) > 0.15 || ctrl.f) ultToqueHumano = performance.now();
+}
+// ---------------- ADM: piloto automático ----------------
+// Se ninguém mexer no ADM por alguns segundos, ele joga sozinho: corre, troca de raia, flutua, dá sprint,
+// para pra dançar na cara de quem está perto e provoca o chat. Basta mexer no controle para retomar.
+const PILOTO = Q.get('piloto') !== '0', PILOTO_ESPERA = 6000;
+let ultToqueHumano = -1e9, ultProvoca = -99;
+const pil = { acao: 'corre', ate: 0, zAlvo: 0, zAte: 0, sprints: 0, proxSprint: 0, alvo: null };
+function pilotoAtivo() { return ADM && PILOTO && performance.now() - ultToqueHumano > PILOTO_ESPERA; }
+function provocaChat(motivo, nome) { if (tempo - ultProvoca < 28) return; ultProvoca = tempo; eventoAdm('provoca', nome, motivo); }
+function pilotar(c) { // devolve o movimento no chão: mx = para a chegada, mz = para os lados
+  if (fase !== 'corrida' || c.fin) { pil.acao = 'corre'; pil.ate = 0; return { mx: 0, mz: 0, f: 0 }; }
+  const rivais = corredores.filter(o => !o.adm && !o.fin), humanos = rivais.filter(o => !o.npc);
+  const melhor = (humanos.length ? humanos : rivais).reduce((a, o) => (!a || o.d > a.d ? o : a), null);
+  const vant = melhor ? c.d - melhor.d : 0, falta = L - c.d;
+  const perto = rivais.filter(o => Math.abs(o.d - c.d) < 6);
+  if (tempo > pil.ate) { // escolhe a próxima jogada
+    const sorte = Math.random();
+    // na frente: provoca mais (dança, flutua); atrás: corre atrás e dá sprint
+    const pDanca = vant > 6 ? 0.45 : vant > 0 ? 0.25 : 0.08, pSprint = vant < -4 ? 0.45 : vant < 2 ? 0.2 : 0.05;
+    if (c.dancando) c.dancando = null;
+    if (sorte < pDanca && dancasAdm.length && falta > 8) {
+      pil.acao = 'danca'; pil.ate = tempo + 3 + Math.random() * 2.5; dancarAdm();
+      const alvo = perto.find(o => !o.npc) || (melhor && !melhor.npc ? melhor : null);
+      provocaChat('dança', alvo ? alvo.p.nome : '');
+    } else if (sorte < pDanca + pSprint) { pil.acao = 'sprint'; pil.ate = tempo + 1.2; pil.sprints = 1 + ((Math.random() * 3) | 0); pil.proxSprint = tempo; }
+    else if (sorte < pDanca + pSprint + 0.25) { pil.acao = 'flutua'; pil.ate = tempo + 2 + Math.random() * 2.5; if (Math.random() < 0.3) provocaChat('voo'); }
+    else { pil.acao = 'corre'; pil.ate = tempo + 2 + Math.random() * 3; }
+  }
+  if (pil.acao === 'danca') return { mx: 0, mz: 0, f: 0 };
+  if (pil.acao === 'sprint' && pil.sprints > 0 && tempo >= pil.proxSprint) { sprintAdm(); pil.sprints--; pil.proxSprint = tempo + 0.35; }
+  // troca de raia: às vezes cola do lado de alguém da live para provocar
+  if (tempo > pil.zAte) {
+    const lim = LARG_PISTA / 2 - 0.6, viz = perto.filter(o => !o.npc);
+    pil.zAlvo = viz.length && Math.random() < 0.5 ? clamp(raiaZ(viz[(Math.random() * viz.length) | 0].lane) + (Math.random() < 0.5 ? -0.7 : 0.7), -lim, lim) : (Math.random() * 2 - 1) * lim;
+    pil.zAte = tempo + 1.5 + Math.random() * 3;
+  }
+  const mz = clamp((pil.zAlvo - c.zLivre) * 0.9, -0.8, 0.8);
+  return { mx: 1, mz, f: pil.acao === 'flutua' ? 1 : 0 };
 }
 // Os controles seguem a TELA: empurrar para cima = o personagem vai para cima na tela (para longe da câmera),
 // para baixo = vem na direção da câmera, para os lados = lados da tela. Vale andando e flutuando.
@@ -688,12 +727,14 @@ function sprintAdm() { // pequeno sprint (curto e mais fraco que o das 50 curtid
 }
 function moverAdm(c, dt, correndo) {
   lerControle();
+  const auto = pilotoAtivo() ? pilotar(c) : null;
+  if (auto) ctrl.f = auto.f; else if (pil.acao === 'danca') { pil.acao = 'corre'; pil.ate = 0; }
   if (c.dancando && (Math.hypot(ctrl.jx, ctrl.jz) > 0.3 || ctrl.f || c.fin)) c.dancando = null;
   if (c.dancando) { c.vx = c.vz = 0; c.v = 0; c.voo = Math.max(0, c.voo - 3 * dt); return; }
   const livre = correndo && !c.fin;
   cam.getWorldDirection(_fw); _fw.y = 0; if (_fw.lengthSq() < 1e-4) _fw.set(-1, 0, 0); _fw.normalize();
   const rx = -_fw.z, rz = _fw.x; // direita da tela no chão
-  let mx = _fw.x * ctrl.jx + rx * ctrl.jz, mz = _fw.z * ctrl.jx + rz * ctrl.jz; const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
+  let mx = _fw.x * ctrl.jx + rx * ctrl.jz, mz = _fw.z * ctrl.jx + rz * ctrl.jz; if (auto) { mx = auto.mx; mz = auto.mz; } const m = Math.hypot(mx, mz); if (m > 1) { mx /= m; mz /= m; }
   const vel = V_ADM * (c.voo > 0.5 ? 0.95 : 1) * (c.giro > 0 && c.voo < 0.5 ? 0.3 : 1);
   let alvoVx = livre ? mx * vel : (c.fin ? Math.max(0, Math.min(1.5, (L + 10 - c.d) * 0.5)) : 0);
   let alvoVz = (livre || fase === 'contagem') && !c.fin ? mz * vel : 0;
@@ -1148,6 +1189,7 @@ const PRONTAS = {
   passou: ['Ei, ei! {n} me passou?! Isso não vai ficar assim não!', 'Não acredito, {n}! Volta aqui!'],
   lidera: ['Ninguém segura o ADM! Tô na frente, chat!', 'Primeiro lugar é meu, galera! Vem me pegar!'],
   venceu: ['É campeão! O ADM venceu de novo, chat! Quem tem coragem na próxima?', 'Ganhei! Tava fácil demais, bora pra próxima!'],
+  provoca: ['Olha eu dançando aqui, chat! Ninguém me pega!', 'Dá tempo até de dançar, de tão fácil que tá!', 'Ô {n}, tá vendo essa dança? É pra você!'],
   perdeu: ['Parabéns, {n}! Dessa vez você ganhou, mas na próxima eu me vingo!', '{n} venceu?! Tá bom, tá bom... revanche agora!'],
 };
 const sorteia = (a) => a[(Math.random() * a.length) | 0];
@@ -1160,7 +1202,7 @@ function situacao() {
 }
 function eventoAdm(tipo, nome, extra) { // fila com prioridade: presente > passou/venceu/perdeu > lidera > entrou
   if (!STREAMER) return;
-  const prio = { presente: 5, venceu: 5, perdeu: 5, passou: 4, lidera: 3, entrou: 1 }[tipo] || 1;
+  const prio = { presente: 5, venceu: 5, perdeu: 5, passou: 4, lidera: 3, provoca: 2, entrou: 1 }[tipo] || 1;
   if (tipo === 'entrou' && filaAdm.some(e => e.tipo === 'entrou')) return;
   filaAdm.push({ tipo, nome, extra, prio, t: tempo }); filaAdm.sort((a, b) => b.prio - a.prio); filaAdm.length = Math.min(filaAdm.length, 4);
 }
@@ -1172,6 +1214,7 @@ function pedidoDe(e) {
     case 'entrou': return `${n} acabou de entrar na live e já está na corrida. ${sit} Dê boas-vindas desafiando ${n}.`;
     case 'passou': return `${n} acabou de te ultrapassar na corrida! ${sit} Reaja indignado e engraçado.`;
     case 'lidera': return `Você acabou de assumir o primeiro lugar. ${sit} Comemore provocando o chat.`;
+    case 'provoca': return e.extra === 'voo' ? `Você está flutuando por cima da pista enquanto os outros correm. ${sit} Tire onda com o chat, zoeiro.` : `Você parou no meio da pista para dançar${n ? ' bem do lado do corredor de ' + n : ''}, provocando. ${sit} Provoque ${n || 'o chat'} de um jeito engraçado, sem ofender.`;
     case 'venceu': return `Você venceu a corrida! Comemore muito e desafie o chat para a próxima.`;
     case 'perdeu': return `${n} venceu a corrida e você não. Parabenize ${n} e prometa revanche, zoeiro.`;
     default: return `${sit} Ninguém comentou faz um tempo. Puxe assunto com o chat provocando sobre a corrida.`;
