@@ -28,7 +28,8 @@ $JOGOS = @(
   @{ n = 'ASMR Builder'; repo = 'asnr-bUILDER'; dir = 'servidor'; arq = 'server.js'; porta = 3006; link = '/?u={u}'; extra = @() },
   @{ n = 'A Ultima Escolha'; repo = 'A-Ultima-Escolha'; dir = '.'; arq = 'server.js'; porta = 3007; link = '/'; extra = @('Painel (so voce ve): /admin') },
   @{ n = 'Tio Julius'; repo = 'Tio-Julius'; dir = '.'; arq = 'server.js'; porta = 3008; link = '/?user={u}&auto=1{voz}'; extra = @() },
-  @{ n = 'Julius Batalha'; repo = 'Julius-Batalha'; dir = '.'; arq = 'server.js'; porta = 3009; link = '/?user={u}&auto=1{voz}'; extra = @() }
+  @{ n = 'Julius Batalha'; repo = 'Julius-Batalha'; dir = '.'; arq = 'server.js'; porta = 3009; link = '/?user={u}&auto=1{voz}'; extra = @() },
+  @{ n = 'Luga, o Ovo Rabugento'; repo = 'luga-o-ovo-rabujento'; dir = '.'; arq = 'server.js'; porta = 3010; link = '/?user={u}&auto=1'; extra = @('Controle no celular: /controle.html') }
 )
 
 function LerCfg { if (Test-Path $CFG) { try { return Get-Content $CFG -Raw | ConvertFrom-Json } catch {} } return [pscustomobject]@{ usuario = ''; EULER_API_KEY = ''; OPENAI_API_KEY = ''; FISH_API_KEY = ''; FISH_VOICE_ID = '' } }
