@@ -1,7 +1,7 @@
 <# : -------- parte do Windows (nao mexa) --------
 @echo off
 title Central dos Jogos da Live
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$f='%~f0'; iex ((Get-Content -LiteralPath $f -Raw) -replace '(?s)^.*?#>','')"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$f='%~f0'; iex ((Get-Content -LiteralPath $f -Raw) -replace '(?s)^.*?\n#[>]','')"
 pause
 exit /b
 #>
